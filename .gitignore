@@ -34,6 +34,20 @@ release/
 
 # Exclude local sidecar folder
 sidecar/
+!src/sidecar/
+/src/sidecar/*
+!/src/sidecar/www/
+/src/sidecar/www/*
+!/src/sidecar/www/diagram/
+!/src/sidecar/www/js/
+/src/sidecar/www/js/*
+!/src/sidecar/www/js/sidecar-diagram.js
+!/src/sidecar/www/css/
+/src/sidecar/www/css/*
+!/src/sidecar/www/css/sidecar-diagram.css
+!/src/sidecar/tests/
+/src/sidecar/tests/*
+!/src/sidecar/tests/sidecar-diagram.test.mjs
 
 # PyInstaller
 #  Usually these files are written by a python script from a template

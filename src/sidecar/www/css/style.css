@@ -246,3 +246,9 @@
     color: #ddd;
     font-weight: 500;
   }
+.sidecar-warning {
+  padding: 8px 12px;
+  color: #4a2600;
+  background: #fff1ca;
+  font: 14px/1.4 sans-serif;
+}

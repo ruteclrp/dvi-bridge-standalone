@@ -1,12 +1,32 @@
 import "../dvi-card/dvi-heatpump-card.js";
 import "../dvi-card/dvi/heat_curve_card.js";
 import "../dvi-card/dvi/history_card.js";
-import "./usage_summary_card.js?v=20260314-usage-presets-v3";
 import { HassAdapter } from "../hass-adapter.js";
+import { updateSidecarDiagram } from "./sidecar-diagram.js";
+
+const usageSummaryReady = import("./usage_summary_card.js?v=20260314-usage-presets-v3")
+  .then(() => {
+    if (!customElements.get("usage-summary-card")) {
+      throw new Error("The usage summary card did not register its custom element");
+    }
+    return true;
+  })
+  .catch(error => {
+    console.warn("Usage summary is unavailable:", error);
+    return false;
+  });
 
 window.addEventListener("DOMContentLoaded", async () => {
   const hass = new HassAdapter();
   await hass.refresh();
+  const usageAvailable = await usageSummaryReady;
+  if (!usageAvailable) {
+    const warning = document.createElement("div");
+    warning.className = "sidecar-warning";
+    warning.setAttribute("role", "status");
+    warning.textContent = "Usage summary is unavailable. Check the browser console for details.";
+    document.body.prepend(warning);
+  }
 
   const card = document.createElement("dvi-heatpump-card");
   card.setConfig({
@@ -54,6 +74,7 @@ window.addEventListener("DOMContentLoaded", async () => {
 
   card.hass = hass;
   document.body.appendChild(card);
+  updateSidecarDiagram(card, hass.states);
 
   const isIpad = () =>
     /iPad/.test(navigator.userAgent) ||
@@ -71,8 +92,8 @@ window.addEventListener("DOMContentLoaded", async () => {
   window.addEventListener("orientationchange", updateIpadLayout);
 
   setupPopupHandler(hass);
-  overrideTempSensorClicks(card, hass);
-  ensureUsageChip(card, hass);
+  const refreshDiagramInteractions = overrideTempSensorClicks(card, hass);
+  if (usageAvailable) ensureUsageChip(card, hass);
 
   const chartInterval = setInterval(() => {
     if (window.Chart && !window.Chart._darkModePatched) {
@@ -84,7 +105,9 @@ window.addEventListener("DOMContentLoaded", async () => {
   setInterval(async () => {
     await hass.refresh();
     card.hass = hass;
-    ensureUsageChip(card, hass);
+    updateSidecarDiagram(card, hass.states);
+    refreshDiagramInteractions?.();
+    if (usageAvailable) ensureUsageChip(card, hass);
   }, 2000);
 
   window.addEventListener("beforeunload", closeOpenSession);
@@ -192,8 +215,8 @@ function overrideTempSensorClicks(card, hass) {
     cvForward: { entityId: "sensor.cv_forward_temp", historyKey: "cv_forward_temp" },
     cvReturn: { entityId: "sensor.cv_return_temp", historyKey: "cv_return_temp" },
     evap: { entityId: "sensor.evaporator_temp", historyKey: "evaporator_temp" },
-    coldSideWarm: { entityId: "sensor.cold_side_warm_temp", historyKey: "cold_side_warm_temp" },
-    coldSideCold: { entityId: "sensor.cold_side_cold_temp", historyKey: "cold_side_cold_temp" },
+    coldSideWarm: { entityId: "sensor.cold_side_warm", historyKey: "cold_side_warm_temp" },
+    coldSideCold: { entityId: "sensor.cold_side_cold", historyKey: "cold_side_cold_temp" },
     hp: { entityId: "sensor.compressor_hp", historyKey: "compressor_hp_temp" },
     lp: { entityId: "sensor.compressor_lp", historyKey: "compressor_lp_temp" }
   };
@@ -283,6 +306,7 @@ function overrideTempSensorClicks(card, hass) {
   });
 
   overrideHandlers();
+  return overrideHandlers;
 }
 
 function setupPopupHandler(hass) {

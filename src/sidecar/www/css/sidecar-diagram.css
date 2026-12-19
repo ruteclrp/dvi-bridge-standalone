@@ -1,0 +1,57 @@
+.diagram[data-sidecar-pump] .diagram-base,
+.diagram[data-sidecar-pump] .diagram-icon img,
+.diagram[data-sidecar-pump] .icon-aux-gif {
+  opacity: 0 !important;
+}
+
+.diagram[data-sidecar-pump] .label-outdoor { left: var(--sidecar-outdoor); }
+.diagram[data-sidecar-pump] .label-evaporator { left: var(--sidecar-evaporator); }
+.diagram[data-sidecar-pump] .label-cold-side-warm { left: var(--sidecar-cold-warm); }
+.diagram[data-sidecar-pump] .label-cold-side-cold { left: var(--sidecar-cold-cold); }
+.diagram[data-sidecar-pump] .label-hp { left: var(--sidecar-hp); }
+.diagram[data-sidecar-pump] .label-lp { left: var(--sidecar-lp); }
+.diagram[data-sidecar-pump] .label-tank-cv { left: var(--sidecar-tank-cv); }
+.diagram[data-sidecar-pump] .label-tank-vv { left: var(--sidecar-tank-vv); }
+.diagram[data-sidecar-pump] .label-cv-forward { left: var(--sidecar-cv-forward); }
+.diagram[data-sidecar-pump] .label-cv-return { left: var(--sidecar-cv-return); }
+
+.diagram[data-sidecar-pump] .icon-defrost { left: var(--sidecar-defrost); }
+.diagram[data-sidecar-pump] .icon-hp-loop { left: 0; width: var(--sidecar-a4-width); }
+.diagram[data-sidecar-pump] .icon-comp-unit {
+  left: var(--sidecar-a5-left);
+  width: var(--sidecar-a5-width);
+}
+.diagram[data-sidecar-pump] .icon-aux-gif,
+.diagram[data-sidecar-pump] .icon-aux-info,
+.diagram[data-sidecar-pump] .icon-cv-flow { left: var(--sidecar-a3-left); width: var(--sidecar-a6-width); }
+.diagram[data-sidecar-pump] .icon-cv-pump { left: var(--sidecar-a7-left); width: var(--sidecar-a7-width); }
+
+.diagram[data-sidecar-warning]:not([data-sidecar-warning=""])::after {
+  content: attr(data-sidecar-warning);
+  position: absolute;
+  z-index: 20;
+  left: 4px;
+  bottom: 4px;
+  max-width: calc(100% - 8px);
+  padding: 3px 6px;
+  border-radius: 4px;
+  color: #4a2600;
+  background: #fff1ca;
+  font: 12px/1.3 sans-serif;
+}
+
+@media (max-height: 500px) and (orientation: landscape) {
+  .diagram[data-sidecar-pump] {
+    width: min(100%, var(--sidecar-fit-width));
+    height: auto;
+    align-self: center;
+    justify-self: center;
+  }
+}
+
+:host(.ipad-landscape) .diagram[data-sidecar-pump] {
+  width: min(100%, var(--sidecar-fit-width));
+  height: auto;
+  align-self: center;
+  justify-self: center;
+}

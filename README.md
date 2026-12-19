@@ -112,6 +112,24 @@ source .venv/bin/activate
 python webbridge.py
 ```
 
+The standalone sidecar uses its own AW (678 x 380) and BW (705 x 380) diagram
+tiles from `src/sidecar/www/diagram`; the Home Assistant card is unchanged.
+The compressor and buffer-circulation pump are independent. AW defrost changes
+the refrigerant diagram and stops the fan animation; outside defrost, the
+compressor signal is used as the fan proxy because there is no separate fan
+signal. BW source circulation follows the geothermal pump. Central-heating
+circulation follows the CV pump. The auxiliary heater symbol is shown in
+Automatic mode, and its animation follows the heating-element signal. Missing
+or unavailable diagram states are identified by an on-diagram warning.
+
+The sidecar continues to run if the optional usage-summary module is absent,
+with a warning and no usage chip. If the module is present, the chip is enabled.
+The sidecar release workflow copies the sidecar `www` assets and adds the
+shared card under `www/dvi-card`. For a Raspberry Pi update, use a verified
+sidecar package or transfer the changed static files into the existing sidecar
+`www` directory, preserving their paths and any locally installed optional
+modules. This source change does not deploy anything to the Pi.
+
 
 ### 7. Install the systemd service (auto‑start on boot)
 

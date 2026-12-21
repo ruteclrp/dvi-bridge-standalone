@@ -12,6 +12,7 @@ function states(overrides = {}) {
     "binary_sensor.circ_pump_cv": "off",
     "binary_sensor.heating_element": "off",
     "binary_sensor.four_way_valve_defrost": "off",
+    "binary_sensor.liquid_injection_solenoid_valve": "off",
     "binary_sensor.circ_pump_geothermal": "off",
     "select.aux_heating": "Off",
     ...overrides,
@@ -42,6 +43,29 @@ test("AW compressor, buffer circulation and defrost are independent", () => {
   values["binary_sensor.four_way_valve_defrost"].state = "off";
   selected = names(selectSidecarDiagram(values));
   assert.deepEqual([selected[3], selected[4]], ["A4-5-4.gif", "A5-2-4.gif"]);
+});
+
+test("AW liquid injection is shown only during normal compressor operation", () => {
+  const values = states({ "binary_sensor.soft_starter_compressor": "on" });
+  const a4 = () => names(selectSidecarDiagram(values))[3];
+  assert.equal(a4(), "A4-5-4.gif");
+
+  values["binary_sensor.liquid_injection_solenoid_valve"].state = "on";
+  assert.equal(a4(), "A4-5-4-injection-active.gif");
+  values["binary_sensor.four_way_valve_defrost"].state = "on";
+  assert.equal(a4(), "A4-5-defrost-4.gif");
+  values["binary_sensor.four_way_valve_defrost"].state = "off";
+  values["binary_sensor.soft_starter_compressor"].state = "off";
+  assert.equal(a4(), "A4-5.gif");
+
+  values["binary_sensor.soft_starter_compressor"].state = "on";
+  values["binary_sensor.liquid_injection_solenoid_valve"].state = "unavailable";
+  const unknown = selectSidecarDiagram(values);
+  assert.equal(names(unknown)[3], "A4-5-4.gif");
+  assert.ok(unknown.missing.includes("liquid injection"));
+
+  values["sensor.pump_type"].state = "BW";
+  assert.ok(!selectSidecarDiagram(values).missing.includes("liquid injection"));
 });
 
 test("BW geothermal circulation is independent of compressor and buffer", () => {
@@ -129,6 +153,7 @@ test("all selected artwork variants exist with their expected tile dimensions", 
       "binary_sensor.circ_pump_cv": "on", "binary_sensor.heating_element": "on" },
     { "binary_sensor.four_way_valve_defrost": "on", "select.aux_heating": "Automatic" },
     { "binary_sensor.four_way_valve_defrost": "on", "binary_sensor.soft_starter_compressor": "on" },
+    { "binary_sensor.soft_starter_compressor": "on", "binary_sensor.liquid_injection_solenoid_valve": "on" },
     { "binary_sensor.circ_pump_warm_side": "on", "binary_sensor.three_way_shunt_vv_open_close": "on" },
     { "sensor.pump_type": "BW" },
     { "sensor.pump_type": "BW", "binary_sensor.circ_pump_geothermal": "on",
@@ -168,6 +193,15 @@ test("unchanged state does not reset GIF backgrounds", () => {
   values["binary_sensor.circ_pump_warm_side"].state = "on";
   updateSidecarDiagram(card, values);
   assert.equal(writes.filter(name => name === "background-image").length, 2);
+  values["binary_sensor.soft_starter_compressor"].state = "on";
+  updateSidecarDiagram(card, values);
+  values["binary_sensor.liquid_injection_solenoid_valve"].state = "on";
+  updateSidecarDiagram(card, values);
+  assert.equal(writes.filter(name => name === "background-image").length, 4);
+  assert.ok(diagram.dataset.sidecarImages.includes("A4-5-4-injection-active.gif"));
+  values["binary_sensor.liquid_injection_solenoid_valve"].state = "off";
+  updateSidecarDiagram(card, values);
+  assert.ok(!diagram.dataset.sidecarImages.includes("injection-active"));
 });
 
 test("AW defrost swaps compressor temperature positions and restores them afterwards", () => {

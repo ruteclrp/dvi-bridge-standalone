@@ -62,9 +62,10 @@ export function selectSidecarDiagram(states) {
   let defrost = false;
   if (pumpType === "AW") {
     defrost = binaryState(states, "binary_sensor.four_way_valve_defrost", "defrost", missing);
+    const injection = binaryState(states, "binary_sensor.liquid_injection_solenoid_valve", "liquid injection", missing);
     a4 = defrost
       ? compressor ? "A4-5-defrost-4.gif" : "A4-5-defrost.gif"
-      : compressor ? "A4-5-4.gif" : "A4-5.gif";
+      : compressor ? injection ? "A4-5-4-injection-active.gif" : "A4-5-4.gif" : "A4-5.gif";
     a5 = defrost
       ? compressor ? "A5-2-defrost-4.gif" : "A5-2-defrost.gif"
       : compressor ? "A5-2-4.gif" : "A5-2.gif";

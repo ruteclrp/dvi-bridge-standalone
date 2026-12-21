@@ -39,10 +39,50 @@ ha-card {
 	width: 100%;
 	max-width: 600px;
 	margin: 0 auto 16px;
-	/* Maintain 550:380 aspect ratio (original background dimensions) */
-	aspect-ratio: 550 / 380;
-	/* Ensure no extra spacing from box model */
+	aspect-ratio: 678 / 380;
 	line-height: 0;
+}
+
+.diagram[data-diagram-pump] .diagram-base,
+.diagram[data-diagram-pump] .diagram-icon img,
+.diagram[data-diagram-pump] .icon-aux-gif,
+.diagram[data-diagram-pump] .icon-defrost {
+	opacity: 0 !important;
+}
+
+.diagram[data-diagram-pump] .label-outdoor { left: var(--diagram-outdoor); }
+.diagram[data-diagram-pump] .label-evaporator { left: var(--diagram-evaporator); }
+.diagram[data-diagram-pump] .label-cold-side-warm { left: var(--diagram-cold-warm); }
+.diagram[data-diagram-pump] .label-cold-side-cold { left: var(--diagram-cold-cold); }
+.diagram[data-diagram-pump] .label-hp { left: var(--diagram-hp); }
+.diagram[data-diagram-pump] .label-lp { left: var(--diagram-lp); }
+.diagram[data-diagram-pump] .label-tank-cv { left: var(--diagram-tank-cv); }
+.diagram[data-diagram-pump] .label-tank-vv { left: var(--diagram-tank-vv); }
+.diagram[data-diagram-pump] .label-cv-forward { left: var(--diagram-cv-forward); }
+.diagram[data-diagram-pump] .label-cv-return { left: var(--diagram-cv-return); }
+
+.diagram[data-diagram-pump] .icon-defrost { left: var(--diagram-defrost); }
+.diagram[data-diagram-pump] .icon-hp-loop { left: 0; width: var(--diagram-a4-width); }
+.diagram[data-diagram-pump] .icon-comp-unit {
+	left: var(--diagram-a5-left);
+	width: var(--diagram-a5-width);
+}
+.diagram[data-diagram-pump] .icon-aux-gif,
+.diagram[data-diagram-pump] .icon-cv-flow { left: var(--diagram-a3-left); width: var(--diagram-a6-width); }
+.diagram[data-diagram-pump] .icon-cv-pump { left: var(--diagram-a7-left); width: var(--diagram-a7-width); }
+
+.diagram[data-diagram-warning]:not([data-diagram-warning=""])::after {
+	content: attr(data-diagram-warning);
+	position: absolute;
+	z-index: 20;
+	left: 4px;
+	bottom: 4px;
+	max-width: calc(100% - 8px);
+	padding: 3px 6px;
+	border-radius: 4px;
+	color: #4a2600;
+	background: #fff1ca;
+	font: 12px/1.3 sans-serif;
 }
 
 /* ============ Alarm Overlay ============ */
@@ -530,6 +570,13 @@ ha-card {
 		max-width: 100%;
 	}
 
+	.diagram[data-diagram-pump] {
+		width: min(100%, var(--diagram-fit-width));
+		height: auto;
+		align-self: center;
+		justify-self: center;
+	}
+
 	.mode-chips-bar {
 		height: 100%;
         max-height: 100%;
@@ -571,6 +618,11 @@ ha-card {
 	width: auto;
 	max-width: 100%;
 	max-height: 100%;
+}
+
+:host(.ipad-landscape) .diagram[data-diagram-pump] {
+	width: min(100%, var(--diagram-fit-width));
+	height: auto;
 }
 
 :host(.ipad-landscape) .mode-chips-bar {

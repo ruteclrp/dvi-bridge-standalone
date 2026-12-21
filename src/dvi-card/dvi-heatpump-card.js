@@ -1,5 +1,5 @@
 import { HEAT_CURVE_DEFAULTS } from "./dvi/heat_curve_card.js";
-import { buildDiagramView } from "./dvi/diagram.js";
+import { buildDiagramView, updateDiagramArtwork } from "./dvi/diagram.js";
 import { bindHistoryHooks, bindIconHooks } from "./dvi/history-hooks.js";
 import { wireModeChips } from "./dvi/mode-chips.js";
 import "./dvi/editor.js";
@@ -111,6 +111,13 @@ class DviHeatpumpCard extends HTMLElement {
 		});
 
 		syncMarkup(diagram, view.diagramHtml);
+		updateDiagramArtwork(
+			diagram,
+			this._hass.states,
+			this._config,
+			DviHeatpumpCard.imageBase,
+			this._pumpType,
+		);
 		syncMarkup(modeChipsBar, view.chipsHtml);
 		bindHistoryHooks(diagram, view.stateEntityMap, this);
 		bindIconHooks(diagram, view.iconEntityMap, this);

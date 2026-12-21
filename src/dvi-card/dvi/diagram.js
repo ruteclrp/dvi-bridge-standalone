@@ -21,6 +21,259 @@ const CHIP_TITLES = {
 
 const opacityFor = (state) => (state === "on" ? 1 : 0.25);
 
+const DIAGRAM_HEIGHT = 380;
+const DIAGRAM_ASSET_ROOT = "diagram";
+const DIAGRAM_LAYOUTS = {
+	AW: {
+		width: 678,
+		a1Width: 439,
+		a4Width: 164,
+		a5Left: 164,
+		a9Left: 338,
+		a2Left: 439,
+		a3Left: 484,
+		a7Left: 564,
+		compressorShift: 27,
+		tankShift: 128,
+	},
+	BW: {
+		width: 705,
+		a1Width: 466,
+		a4Width: 191,
+		a5Left: 191,
+		a9Left: 365,
+		a2Left: 466,
+		a3Left: 511,
+		a7Left: 591,
+		compressorShift: 0,
+		tankShift: 155,
+	},
+};
+
+function findStateEntityByName(states, searchName) {
+	const normalize = (value) => value.toLowerCase().replace(/[^a-z0-9]/g, "");
+	const search = normalize(searchName);
+	return Object.keys(states || {}).find((entityId) => {
+		const attributes = states[entityId]?.attributes;
+		const name = attributes?.name;
+		const friendlyName = attributes?.friendly_name;
+		return (
+			(typeof name === "string" && normalize(name).includes(search)) ||
+			(typeof friendlyName === "string" && normalize(friendlyName).includes(search)) ||
+			normalize(entityId).endsWith(search)
+		);
+	});
+}
+
+function configuredOrNamedState(states, entityId, name) {
+	return states?.[entityId]?.state ?? states?.[findStateEntityByName(states, name)]?.state ?? null;
+}
+
+function binaryDiagramState(states, entityId, name, label, missing) {
+	const state = configuredOrNamedState(states, entityId, name);
+	if (typeof state === "string" && state.toLowerCase() === "on") return true;
+	if (typeof state === "string" && state.toLowerCase() === "off") return false;
+	missing.push(label);
+	return false;
+}
+
+function diagramTile(folder, filename, x, y, width, height) {
+	return { path: `${DIAGRAM_ASSET_ROOT}/${folder}/${filename}`, x, y, width, height };
+}
+
+export function selectDiagramArtwork(states, config = {}, fallbackPumpType = "AW") {
+	const missing = [];
+	const configuredPumpType = configuredOrNamedState(states, config.pump_type, "Pump type");
+	const type = configuredPumpType ?? (config.pump_type ? null : fallbackPumpType);
+	if (type !== "AW" && type !== "BW") missing.push("pump type");
+	const pumpType = type === "BW" ? "BW" : "AW";
+	const layout = DIAGRAM_LAYOUTS[pumpType];
+	const compressor = binaryDiagramState(
+		states,
+		config.comp_icon,
+		"Soft starter compressor",
+		"compressor",
+		missing,
+	);
+	const buffer = binaryDiagramState(
+		states,
+		config.circ_pump_warm_side,
+		"Circ. pump warm side",
+		"buffer circulation",
+		missing,
+	);
+	const hotWater = binaryDiagramState(
+		states,
+		config.three_way_shunt_vv_open_close,
+		"Three way shunt VV open close",
+		"hot water return",
+		missing,
+	);
+	const heating = binaryDiagramState(
+		states,
+		config.cv_pump_icon,
+		"Circ. pump CV",
+		"central heating circulation",
+		missing,
+	);
+	const element = binaryDiagramState(
+		states,
+		config.heating_element,
+		"Heating element",
+		"heating element",
+		missing,
+	);
+	const auxiliaryMode = configuredOrNamedState(states, config.aux_heating, "Aux heating");
+	if (!["Off", "Automatic", "Backup operation"].includes(auxiliaryMode)) {
+		missing.push("auxiliary mode");
+	}
+	const auxiliary =
+		element ? "A6-1-4.gif" : auxiliaryMode === "Automatic" ? "A6-1.gif" : "A6-0.gif";
+
+	let a4;
+	let a5;
+	let defrost = false;
+	if (pumpType === "AW") {
+		defrost = binaryDiagramState(
+			states,
+			config.defrost_icon,
+			"Four way valve defrost",
+			"defrost",
+			missing,
+		);
+		const injection = binaryDiagramState(
+			states,
+			config.liquid_injection_solenoid_valve,
+			"Liquid injection solenoid valve",
+			"liquid injection",
+			missing,
+		);
+		a4 = defrost
+			? compressor
+				? "A4-5-defrost-4.gif"
+				: "A4-5-defrost.gif"
+			: compressor
+				? injection
+					? "A4-5-4-injection-active.gif"
+					: "A4-5-4.gif"
+				: "A4-5.gif";
+		a5 = defrost
+			? compressor
+				? "A5-2-defrost-4.gif"
+				: "A5-2-defrost.gif"
+			: compressor
+				? "A5-2-4.gif"
+				: "A5-2.gif";
+	} else {
+		const geothermal = binaryDiagramState(
+			states,
+			config.circ_pump_geothermal,
+			"Circ. pump geothermal",
+			"geothermal circulation",
+			missing,
+		);
+		a4 = geothermal ? "A4-1-4.gif" : "A4-1.gif";
+		a5 = compressor ? "A5-1-4.gif" : "A5-1.gif";
+	}
+
+	const typeFolder = pumpType === "BW" ? "VV" : "LV";
+	const tiles = [
+		diagramTile(typeFolder, "A1-0.gif", 0, 0, layout.a1Width, 92),
+		diagramTile("common", "A2-0.gif", layout.a2Left, 0, 45, DIAGRAM_HEIGHT),
+		diagramTile("common", "A3-1.gif", layout.a3Left, 0, 194, 212),
+		diagramTile(typeFolder, a4, 0, 92, layout.a4Width, 288),
+		diagramTile(typeFolder, a5, layout.a5Left, 92, 174, 288),
+		diagramTile("common", buffer ? (hotWater ? "A9-vv-4.gif" : "A9-1-4.gif") : "A9-0.gif",
+			layout.a9Left, 92, 101, 288),
+		diagramTile("common", auxiliary, layout.a3Left, 212, 80, 85),
+		diagramTile("common", heating ? "A7-1-4.gif" : "A7-1.gif", layout.a7Left, 212, 114, 168),
+		diagramTile("common", heating ? "A8-1-4.gif" : "A8-1.gif", layout.a3Left, 297, 80, 83),
+	];
+	return { pumpType, layout, tiles, missing, defrost };
+}
+
+function percent(value, total) {
+	return `${(100 * value / total).toFixed(6)}%`;
+}
+
+function tilePosition(offset, canvasSize, tileSize) {
+	return tileSize === canvasSize ? "0%" : percent(offset, canvasSize - tileSize);
+}
+
+function setStyle(style, name, value) {
+	if (style.getPropertyValue(name) !== value) style.setProperty(name, value);
+}
+
+export function updateDiagramArtwork(diagram, states, config, imageBase, fallbackPumpType) {
+	const { pumpType, layout, tiles, missing, defrost } = selectDiagramArtwork(
+		states,
+		config,
+		fallbackPumpType,
+	);
+	diagram.dataset.diagramPump = pumpType;
+	diagram.dataset.diagramWarning = missing.length
+		? `Diagram status unavailable: ${missing.join(", ")}`
+		: "";
+	setStyle(diagram.style, "aspect-ratio", `${layout.width} / ${DIAGRAM_HEIGHT}`);
+
+	const imageSignature = tiles.map((item) => item.path).join("|");
+	if (diagram.dataset.diagramImages !== imageSignature) {
+		setStyle(
+			diagram.style,
+			"background-image",
+			tiles.map((item) => `url("${imageBase}${item.path}")`).join(", "),
+		);
+		diagram.dataset.diagramImages = imageSignature;
+	}
+	setStyle(
+		diagram.style,
+		"background-size",
+		tiles.map((item) => `${percent(item.width, layout.width)} ${percent(item.height, DIAGRAM_HEIGHT)}`).join(", "),
+	);
+	setStyle(
+		diagram.style,
+		"background-position",
+		tiles.map((item) =>
+			`${tilePosition(item.x, layout.width, item.width)} ${tilePosition(item.y, DIAGRAM_HEIGHT, item.height)}`,
+		).join(", "),
+	);
+	setStyle(diagram.style, "background-repeat", "no-repeat");
+	setStyle(diagram.style, "background-color", "white");
+
+	const positions = {
+		outdoor: 71.5,
+		evaporator: 88,
+		coldWarm: 66,
+		coldCold: 93.5,
+		hp: (defrost ? 187 : 239.25) - layout.compressorShift,
+		lp: (defrost ? 239.25 : 187) - layout.compressorShift,
+		tankCv: 335.5 + layout.tankShift,
+		tankVv: 440 + layout.tankShift,
+		cvForward: 401.5 + layout.tankShift,
+		cvReturn: 401.5 + layout.tankShift,
+		defrost: 82.5,
+		a4Width: layout.a4Width,
+		a5Left: layout.a5Left,
+		a5Width: 174,
+		a3Left: layout.a3Left,
+		a6Width: 80,
+		a7Left: layout.a7Left,
+		a7Width: 114,
+	};
+	for (const [name, value] of Object.entries(positions)) {
+		setStyle(
+			diagram.style,
+			`--diagram-${name.replace(/[A-Z]/g, (character) => `-${character.toLowerCase()}`)}`,
+			percent(value, layout.width),
+		);
+	}
+	setStyle(
+		diagram.style,
+		"--diagram-fit-width",
+		`${(100 * layout.width / DIAGRAM_HEIGHT).toFixed(6)}vh`,
+	);
+}
+
 export function buildDiagramView({ hass, config, imageBase, pumpType }) {
 	// Determine pump type (default to AW if not provided)
 	const isPumpTypeBW = pumpType === "BW";
@@ -39,21 +292,7 @@ export function buildDiagramView({ hass, config, imageBase, pumpType }) {
 			: "";
 
 	// Helper function to find entity by name (searches both 'name' and 'friendly_name' attributes)
-	const findEntityByName = (searchName) => {
-		if (!searchName) return null;
-		for (const entityId in hass.states) {
-			const entity = hass.states[entityId];
-			// Check if searchName matches or is contained in 'name' or 'friendly_name' attributes
-			// This handles both sidecar (exact match) and HA (with device prefix like "DVI LV12 Circ. pump CV")
-			const name = entity.attributes?.name;
-			const friendlyName = entity.attributes?.friendly_name;
-			if (name === searchName || friendlyName === searchName ||
-			    (friendlyName && friendlyName.includes(searchName))) {
-				return entityId;
-			}
-		}
-		return null;
-	};
+	const findEntityByName = (searchName) => findStateEntityByName(hass.states, searchName);
 
 	const getStateByName = (searchName) => {
 		const entityId = findEntityByName(searchName);
@@ -116,13 +355,19 @@ export function buildDiagramView({ hass, config, imageBase, pumpType }) {
 	const openRequestStatus = openRequestEntity?.attributes?.status || null;
 
 	// heating element sensor used when aux select = "Automatic"
-	const heatingElementState = getStateByName("Heating element");
+	const heatingElementState = config.heating_element
+		? getState(config.heating_element)
+		: getStateByName("Heating element");
 
 	// circulation pump sensor used to show/hide CV pump & CV flow gifs
-	const circPumpSensorState = getStateByName("Circ. pump CV");
+	const circPumpSensorState = config.cv_pump_icon
+		? getState(config.cv_pump_icon)
+		: getStateByName("Circ. pump CV");
 	
 	// geothermal/brine pump sensor used for BW pumps (to show brine loop & cold side temps)
-	const geothermalPumpState = getStateByName("Circ. pump geothermal");
+	const geothermalPumpState = config.circ_pump_geothermal
+		? getState(config.circ_pump_geothermal)
+		: getStateByName("Circ. pump geothermal");
     
 	// Build aux icon HTML according to rules:
 	// - "Off" -> don't show

@@ -221,4 +221,8 @@ It expects entity IDs for:
 * Switch devices in the editor and ensure auto-fill repopulates fields.
 * Validate lint/build by re-bundling if needed.
 
+The HA card renders the current AW/BW tiled diagram directly from `dvi/diagram/`.
+Keep its artwork variants and state-selection tests in sync when changing the
+diagram; the card carries its own assets so it does not depend on sidecar URLs.
+
 Following these guidelines keeps every collaborator aligned on why the project is structured this way and how to extend it without duplicating configuration screens or breaking the existing UI.

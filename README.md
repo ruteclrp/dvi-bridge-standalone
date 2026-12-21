@@ -112,8 +112,16 @@ source .venv/bin/activate
 python webbridge.py
 ```
 
-The standalone sidecar uses its own AW (678 x 380) and BW (705 x 380) diagram
-tiles from `src/sidecar/www/diagram`; the Home Assistant card is unchanged.
+The standalone sidecar uses a copy of the Home Assistant card under
+`src/sidecar/www/dvi-card`, including its AW (678 x 380) and BW (705 x 380)
+diagram tiles. Keep this copy in sync with `src/dvi-card`.
+After changing the card, update the copy with:
+
+```sh
+rsync -a --exclude='.DS_Store' --exclude='/tests/' src/dvi-card/ src/sidecar/www/dvi-card/
+```
+
+The release workflow checks that the two copies match before packaging.
 The compressor and buffer-circulation pump are independent. AW defrost changes
 the refrigerant diagram, swaps the compressor temperature indicator positions,
 and stops the fan animation; each indicator retains its own sensor history.
@@ -131,7 +139,7 @@ If the shunt state is unavailable, the lower circuit is shown with a warning.
 
 The sidecar continues to run if the optional usage-summary module is absent,
 with a warning and no usage chip. If the module is present, the chip is enabled.
-The sidecar release workflow copies the sidecar `www` assets and adds the
+The sidecar release workflow copies the sidecar `www` assets and the
 shared card under `www/dvi-card`. For a Raspberry Pi update, use a verified
 sidecar package or transfer the changed static files into the existing sidecar
 `www` directory, preserving their paths and any locally installed optional

@@ -19,8 +19,6 @@ const CHIP_TITLES = {
 	tailscale: "Tailscale",
 };
 
-const opacityFor = (state) => (state === "on" ? 1 : 0.25);
-
 const DIAGRAM_HEIGHT = 380;
 const DIAGRAM_ASSET_ROOT = "diagram";
 const DIAGRAM_LAYOUTS = {
@@ -274,14 +272,9 @@ export function updateDiagramArtwork(diagram, states, config, imageBase, fallbac
 	);
 }
 
-export function buildDiagramView({ hass, config, imageBase, pumpType }) {
+export function buildDiagramView({ hass, config, pumpType }) {
 	// Determine pump type (default to AW if not provided)
 	const isPumpTypeBW = pumpType === "BW";
-	
-	// Select correct images based on pump type
-	const baseDiagram = isPumpTypeBW ? "bw.gif" : "aw.gif";
-	const compressorImage = isPumpTypeBW ? "comp_bw_on.gif" : "COMP_on.gif";
-	const evapLoopImage = isPumpTypeBW ? "brine_on.gif" : "HP_on.gif";
 	
 	const getState = (entityId) =>
 		entityId && hass.states[entityId] ? hass.states[entityId].state : null;
@@ -354,25 +347,11 @@ export function buildDiagramView({ hass, config, imageBase, pumpType }) {
 	const openRequestState = openRequestEntity ? openRequestEntity.state : null;
 	const openRequestStatus = openRequestEntity?.attributes?.status || null;
 
-	// heating element sensor used when aux select = "Automatic"
-	const heatingElementState = config.heating_element
-		? getState(config.heating_element)
-		: getStateByName("Heating element");
-
-	// circulation pump sensor used to show/hide CV pump & CV flow gifs
-	const circPumpSensorState = config.cv_pump_icon
-		? getState(config.cv_pump_icon)
-		: getStateByName("Circ. pump CV");
-	
 	// geothermal/brine pump sensor used for BW pumps (to show brine loop & cold side temps)
 	const geothermalPumpState = config.circ_pump_geothermal
 		? getState(config.circ_pump_geothermal)
 		: getStateByName("Circ. pump geothermal");
     
-	// Build aux icon HTML according to rules:
-	// - "Off" -> don't show
-	// - "Automatic" -> show aux_on.gif when heating active, aux_auto.gif when inactive
-	// - "Backup operation" -> always show aux_on.gif (always on mode)
 	let auxDiagramIconHtml = "";
 	let auxChipIconHtml = "";
 	if (auxHeating) {
@@ -385,31 +364,11 @@ export function buildDiagramView({ hass, config, imageBase, pumpType }) {
 			// compute chip icon color based on mode
 			let chipIconColor;
 			if (auxNorm === "backup operation") {
-				// Backup operation mode (always on) - yellow icon and aux_on.gif
 				chipIconColor = "var(--warning-color, #fdd835)";
-				auxDiagramIconHtml = `<img
-					src="${imageBase}aux_on.gif"
-					class="diagram-icon icon-aux-gif"
-					data-icon-key="aux"
-					alt="Aux On" />`;
+				auxDiagramIconHtml = `<div class="diagram-icon icon-aux-gif" data-icon-key="aux"></div>`;
 			} else if (auxNorm === "automatic") {
-				const heatingActive = heatingElementState && (heatingElementState.toLowerCase() === "on");
-				// Use same color scheme as CV/VV chips for automatic mode
 				chipIconColor = "var(--chip-active-text, var(--primary-text-color))";
-				// Show aux_on.gif when heating is active, aux_auto.gif when inactive
-				if (heatingActive) {
-					auxDiagramIconHtml = `<img
-						src="${imageBase}aux_on.gif"
-						class="diagram-icon icon-aux-gif"
-						data-icon-key="aux"
-						alt="Aux On" />`;
-				} else {
-					auxDiagramIconHtml = `<img
-						src="${imageBase}aux_auto.gif"
-						class="diagram-icon icon-aux-gif"
-						data-icon-key="aux"
-						alt="Aux Auto" />`;
-				}
+				auxDiagramIconHtml = `<div class="diagram-icon icon-aux-gif" data-icon-key="aux"></div>`;
 			} else {
 				// fallback keep disabled color
 				chipIconColor = "var(--disabled-text-color)";
@@ -442,7 +401,6 @@ export function buildDiagramView({ hass, config, imageBase, pumpType }) {
 	const cvReturnTemp = config.cv_return_temp ? getState(config.cv_return_temp) : null;
 
 	const compState = config.comp_icon ? getState(config.comp_icon) : null;
-	const cvPumpState = config.cv_pump_icon ? getState(config.cv_pump_icon) : null;
 	const defrostState = config.defrost_icon ? getState(config.defrost_icon) : null;
 
 	const cvActive = isModeActive(cvMode);
@@ -589,8 +547,6 @@ ${
   `;
 
 	const diagramHtml = `
-    <img src="${imageBase}/${baseDiagram}" class="diagram-base" alt="${pumpType || 'AW'} diagram" />
-
     ${
 			outdoor !== null
 				? `<div class="diagram-label label-outdoor" data-key="outdoor">${valueWithUnit(
@@ -676,19 +632,10 @@ ${
 				: ""
 		}
 
-    <div class="diagram-icon icon-cv-pump" data-icon-key="cvPump" style="opacity:${/* gated by circ pump sensor */ (circPumpSensorState === "on" ? opacityFor(cvPumpState) : 0)};">
-      <img src="${imageBase}CV_on.gif" alt="CV pump" />
-    </div>
-    <div class="diagram-icon icon-cv-flow" data-icon-key="cvPump" style="opacity:${(circPumpSensorState === "on" ? opacityFor(cvPumpState) : 0)};">
-      <img src="${imageBase}CVflow_on.gif" alt="CV flow" />
-    </div>
-
-    <div class="diagram-icon icon-hp-loop" data-icon-key="comp" data-pump-type="${isPumpTypeBW ? 'bw' : 'aw'}" style="opacity:${isPumpTypeBW ? (geothermalPumpState === "on" ? 1 : 0) : (compState === "on" ? 1 : 0)};">
-      <img src="${imageBase}/${evapLoopImage}" alt="${isPumpTypeBW ? 'Brine' : 'HP'} on" />
-    </div>
-    <div class="diagram-icon icon-comp-unit" data-icon-key="comp" data-pump-type="${isPumpTypeBW ? 'bw' : 'aw'}" style="opacity:${compState === "on" ? 1 : 0};">
-      <img src="${imageBase}/${compressorImage}" alt="Compressor on" />
-    </div>
+    <div class="diagram-icon icon-cv-pump" data-icon-key="cvPump"></div>
+    <div class="diagram-icon icon-cv-flow" data-icon-key="cvPump"></div>
+    <div class="diagram-icon icon-hp-loop" data-icon-key="comp"></div>
+    <div class="diagram-icon icon-comp-unit" data-icon-key="comp"></div>
 
     ${
 			!isPumpTypeBW && defrostState !== null

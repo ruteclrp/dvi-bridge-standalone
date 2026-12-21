@@ -145,9 +145,13 @@ jobs:
       # -----------------------------
       # 5. Build Sidecar Package (RPi)
       # -----------------------------
+      - name: Verify sidecar card copy
+        run: |
+          diff -qr --exclude=.DS_Store --exclude=tests src/dvi-card src/sidecar/www/dvi-card
+
       - name: Build Sidecar Package
         run: |
-          mkdir -p release/sidecar-package/sidecar/www/dvi-card
+          mkdir -p release/sidecar-package/sidecar/www
 
           # Copy sidecar Python files
           cp src/sidecar/webbridge.py release/sidecar-package/sidecar/
@@ -166,12 +170,8 @@ jobs:
           websocket-client
           EOF
 
-          # Copy existing sidecar www content
+          # Copy sidecar www content, including its shared card copy
           cp -r src/sidecar/www/* release/sidecar-package/sidecar/www/
-
-          # Add the card files for sidecar UI
-          cp src/dvi-card/dvi-heatpump-card.js release/sidecar-package/sidecar/www/dvi-card/
-          cp -r src/dvi-card/dvi release/sidecar-package/sidecar/www/dvi-card/
 
           # systemd files for sidecar, registration, and tunnel support
           cp -r src/systemd release/sidecar-package/
@@ -213,7 +213,7 @@ jobs:
           cp src/bridge/read_static_values_modbustk.py release/complete-runtime/
 
           # Sidecar files
-          mkdir -p release/complete-runtime/sidecar/www/dvi-card
+          mkdir -p release/complete-runtime/sidecar/www
           cp src/sidecar/webbridge.py release/complete-runtime/sidecar/
           cp src/sidecar/entity_map.py release/complete-runtime/sidecar/
           cp src/sidecar/registration.py release/complete-runtime/sidecar/
@@ -223,8 +223,6 @@ jobs:
           cp src/sidecar/wait_for_tunnels.py release/complete-runtime/sidecar/
           cp src/sidecar/.env.example release/complete-runtime/sidecar/
           cp -r src/sidecar/www/* release/complete-runtime/sidecar/www/
-          cp src/dvi-card/dvi-heatpump-card.js release/complete-runtime/sidecar/www/dvi-card/
-          cp -r src/dvi-card/dvi release/complete-runtime/sidecar/www/dvi-card/
 
           # Version file
           echo "${{ steps.version.outputs.version }}" > release/complete-runtime/VERSION

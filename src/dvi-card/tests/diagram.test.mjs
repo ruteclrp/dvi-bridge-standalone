@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { selectDiagramArtwork } from "../dvi/diagram.js";
+import { buildDiagramView, selectDiagramArtwork, updateDiagramArtwork } from "../dvi/diagram.js";
 
 const config = {
 	pump_type: "sensor.pump_type",
@@ -82,4 +82,41 @@ test("entity lookup supports device-prefixed HA entity IDs without explicit mapp
 
 	assert.equal(result.pumpType, "AW");
 	assert.deepEqual(result.missing, []);
+});
+
+test("AW and BW diagrams use image-free interaction targets even when pumps are off", () => {
+	for (const pumpType of ["AW", "BW"]) {
+		const values = states({ "sensor.pump_type": pumpType, "select.aux_heating": "Automatic" });
+		const view = buildDiagramView({ hass: { states: values }, config, pumpType });
+
+		assert.doesNotMatch(view.diagramHtml, /<img\b/);
+		assert.match(view.diagramHtml, /class="diagram-icon icon-hp-loop" data-icon-key="comp"/);
+		assert.match(view.diagramHtml, /class="diagram-icon icon-comp-unit" data-icon-key="comp"/);
+		assert.match(view.diagramHtml, /class="diagram-icon icon-cv-pump" data-icon-key="cvPump"/);
+		assert.match(view.diagramHtml, /class="diagram-icon icon-cv-flow" data-icon-key="cvPump"/);
+		assert.match(view.diagramHtml, /class="diagram-icon icon-aux-gif" data-icon-key="aux"/);
+	}
+});
+
+test("artwork positions interaction targets on the matching AW and BW tiles", () => {
+	for (const [pumpType, width, a4Width, a5Left, a3Left, a7Left] of [
+		["AW", 678, 164, 164, 484, 564],
+		["BW", 705, 191, 191, 511, 591],
+	]) {
+		const properties = new Map();
+		const diagram = {
+			dataset: {},
+			style: {
+				getPropertyValue: (key) => properties.get(key) || "",
+				setProperty: (key, value) => properties.set(key, value),
+			},
+		};
+		updateDiagramArtwork(diagram, states({ "sensor.pump_type": pumpType }), config, "/dvi/", pumpType);
+		const percent = (value) => `${(100 * value / width).toFixed(6)}%`;
+		assert.equal(properties.get("--diagram-a4-width"), percent(a4Width));
+		assert.equal(properties.get("--diagram-a5-left"), percent(a5Left));
+		assert.equal(properties.get("--diagram-a5-width"), percent(174));
+		assert.equal(properties.get("--diagram-a3-left"), percent(a3Left));
+		assert.equal(properties.get("--diagram-a7-left"), percent(a7Left));
+	}
 });

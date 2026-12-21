@@ -57,7 +57,7 @@ ha-card {
 .diagram[data-diagram-pump] .label-hp { left: var(--diagram-hp); }
 .diagram[data-diagram-pump] .label-lp { left: var(--diagram-lp); }
 .diagram[data-diagram-pump] .label-tank-cv { left: var(--diagram-tank-cv); }
-.diagram[data-diagram-pump] .label-tank-vv { left: var(--diagram-tank-vv); }
+.diagram[data-diagram-pump] .label-tank-vv { left: var(--diagram-tank-cv); }
 .diagram[data-diagram-pump] .label-cv-forward { left: var(--diagram-cv-forward); }
 .diagram[data-diagram-pump] .label-cv-return { left: var(--diagram-cv-return); }
 
@@ -171,12 +171,6 @@ ha-card {
 	}
 }
 
-.diagram-base {
-	width: 100%;
-	height: 100%;
-	display: block;
-}
-
 /* ============ Interaction Helpers ============ */
 .clickable {
 	cursor: pointer;
@@ -193,6 +187,7 @@ ha-card {
 
 .diagram-label {
 	font-size: 0.9em;
+	line-height: normal;
 	color: rgb(8, 0, 0);
 	font-weight: normal;
 	white-space: nowrap;
@@ -241,7 +236,7 @@ ha-card {
 }
 
 .diagram-label.label-tank-cv {
-	top: 72.5%;
+	top: 62%;
 	left: 61%;
 }
 
@@ -261,65 +256,30 @@ ha-card {
 }
 
 /* ============ Diagram Icons ============ */
-/* Overlay GIFs positioned using exact pixel measurements from 550×380 background */
 .diagram-icon {
 	position: absolute;
 	/* Use top-left corner positioning (no centering transform) */
 	transform: none;
 }
 
-.diagram-icon img {
-	width: 100%;
-	height: 100%;
-	display: block;
-}
-
-/* CV_on.gif: 114×168px at (436, 212) */
 .diagram-icon.icon-cv-pump {
-	top: 55.79%;   /* 212/380 */
-	left: 79.27%;  /* 436/550 */
-	width: 20.73%; /* 114/550 */
-	height: 44.21%; /* 168/380 */
+	top: 55.79%;
+	height: 44.21%;
 }
 
-/* CVflow_on.gif: 80×83px at (356, 297) */
 .diagram-icon.icon-cv-flow {
-	top: 78.16%;   /* 297/380 */
-	left: 64.73%;  /* 356/550 */
-	width: 14.55%; /* 80/550 */
-	height: 21.84%; /* 83/380 */
+	top: 78.16%;
+	height: 21.84%;
 }
 
-/* HP_on.gif (AW): 191×288px at (0, 92) */
 .diagram-icon.icon-hp-loop {
-	top: 24.21%;   /* 92/380 */
-	left: 0%;      /* 0/550 */
-	width: 34.73%; /* 191/550 */
-	height: 75.79%; /* 288/380 */
+	top: 24.21%;
+	height: 75.79%;
 }
 
-/* brine_on.gif (BW): 191×288px at (0, 92) - same as AW */
-.diagram-icon.icon-hp-loop[data-pump-type="bw"] {
-	top: 24.21%;   /* 92/380 */
-	left: 0%;      /* 0/550 */
-	width: 34.73%; /* 191/550 */
-	height: 75.79%; /* 288/380 */
-}
-
-/* COMP_on.gif (AW): 120×288px at (191, 92) */
 .diagram-icon.icon-comp-unit {
-	top: 24.21%;   /* 92/380 */
-	left: 34.73%;  /* 191/550 */
-	width: 21.82%; /* 120/550 */
-	height: 75.79%; /* 288/380 */
-}
-
-/* comp_bw_on.gif (BW): 120×288px at (191, 92) - same as AW */
-.diagram-icon.icon-comp-unit[data-pump-type="bw"] {
-	top: 24.21%;   /* 92/380 */
-	left: 34.73%;  /* 191/550 */
-	width: 21.82%; /* 120/550 */
-	height: 75.79%; /* 288/380 */
+	top: 24.21%;
+	height: 75.79%;
 }
 
 .diagram-element.icon-defrost {
@@ -332,12 +292,9 @@ ha-card {
 	left: 69%;
 }
 
-/* aux_on.gif and aux_auto.gif: 80×85px at (356, 212) */
 .diagram-icon.icon-aux-gif {
-	top: 55.79%;   /* 212/380 */
-	left: 64.73%;  /* 356/550 */
-	width: 14.55%; /* 80/550 */
-	height: 22.37%; /* 85/380 */
+	top: 55.79%;
+	height: 22.37%;
 }
 
 /* ============ Mode Chips ============ */

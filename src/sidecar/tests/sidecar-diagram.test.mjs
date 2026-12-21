@@ -1,7 +1,24 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { selectSidecarDiagram, updateSidecarDiagram } from "../www/js/sidecar-diagram.js";
+import { selectDiagramArtwork, updateDiagramArtwork } from "../www/dvi-card/dvi/diagram.js";
+
+const config = {
+  pump_type: "sensor.pump_type",
+  comp_icon: "binary_sensor.soft_starter_compressor",
+  circ_pump_warm_side: "binary_sensor.circ_pump_warm_side",
+  three_way_shunt_vv_open_close: "binary_sensor.three_way_shunt_vv_open_close",
+  cv_pump_icon: "binary_sensor.circ_pump_cv",
+  heating_element: "binary_sensor.heating_element",
+  defrost_icon: "binary_sensor.four_way_valve_defrost",
+  liquid_injection_solenoid_valve: "binary_sensor.liquid_injection_solenoid_valve",
+  circ_pump_geothermal: "binary_sensor.circ_pump_geothermal",
+  aux_heating: "select.aux_heating",
+};
+
+const selectSidecarDiagram = values => selectDiagramArtwork(values, config);
+const updateSidecarDiagram = (card, values) =>
+  updateDiagramArtwork(card.shadowRoot.getElementById("diagram"), values, config, "/dvi-card/dvi/");
 
 function states(overrides = {}) {
   const values = {
@@ -161,7 +178,7 @@ test("all selected artwork variants exist with their expected tile dimensions", 
   ];
   for (const scenario of scenarios) {
     for (const item of selectSidecarDiagram(states(scenario)).tiles) {
-      const file = readFileSync(new URL(`../www${item.path}`, import.meta.url));
+      const file = readFileSync(new URL(`../www/dvi-card/dvi/${item.path}`, import.meta.url));
       assert.equal(file.subarray(0, 3).toString(), "GIF", item.path);
       assert.deepEqual([file.readUInt16LE(6), file.readUInt16LE(8)], [item.width, item.height], item.path);
     }
@@ -198,10 +215,10 @@ test("unchanged state does not reset GIF backgrounds", () => {
   values["binary_sensor.liquid_injection_solenoid_valve"].state = "on";
   updateSidecarDiagram(card, values);
   assert.equal(writes.filter(name => name === "background-image").length, 4);
-  assert.ok(diagram.dataset.sidecarImages.includes("A4-5-4-injection-active.gif"));
+  assert.ok(diagram.dataset.diagramImages.includes("A4-5-4-injection-active.gif"));
   values["binary_sensor.liquid_injection_solenoid_valve"].state = "off";
   updateSidecarDiagram(card, values);
-  assert.ok(!diagram.dataset.sidecarImages.includes("injection-active"));
+  assert.ok(!diagram.dataset.diagramImages.includes("injection-active"));
 });
 
 test("AW defrost swaps compressor temperature positions and restores them afterwards", () => {
@@ -215,7 +232,7 @@ test("AW defrost swaps compressor temperature positions and restores them afterw
   };
   const card = { shadowRoot: { getElementById: () => diagram, querySelector: () => true } };
   const values = states({ "binary_sensor.soft_starter_compressor": "on" });
-  const positions = () => [properties.get("--sidecar-hp"), properties.get("--sidecar-lp")];
+  const positions = () => [properties.get("--diagram-hp"), properties.get("--diagram-lp")];
 
   updateSidecarDiagram(card, values);
   const normal = positions();
@@ -224,7 +241,7 @@ test("AW defrost swaps compressor temperature positions and restores them afterw
   values["binary_sensor.four_way_valve_defrost"].state = "on";
   updateSidecarDiagram(card, values);
   assert.deepEqual(positions(), [normal[1], normal[0]]);
-  assert.ok(diagram.dataset.sidecarImages.includes("A5-2-defrost-4.gif"));
+  assert.ok(diagram.dataset.diagramImages.includes("A5-2-defrost-4.gif"));
 
   values["binary_sensor.four_way_valve_defrost"].state = "off";
   updateSidecarDiagram(card, values);
@@ -233,7 +250,7 @@ test("AW defrost swaps compressor temperature positions and restores them afterw
   values["binary_sensor.four_way_valve_defrost"].state = "unavailable";
   updateSidecarDiagram(card, values);
   assert.deepEqual(positions(), normal);
-  assert.match(diagram.dataset.sidecarWarning, /defrost/);
+  assert.match(diagram.dataset.diagramWarning, /defrost/);
 
   values["sensor.pump_type"].state = "BW";
   updateSidecarDiagram(card, values);

@@ -106,7 +106,6 @@ class DviHeatpumpCard extends HTMLElement {
 		const view = buildDiagramView({
 			hass: this._hass,
 			config: this._config,
-			imageBase: DviHeatpumpCard.imageBase,
 			pumpType: this._pumpType,
 		});
 

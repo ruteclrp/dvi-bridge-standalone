@@ -2,7 +2,6 @@ import "../dvi-card/dvi-heatpump-card.js";
 import "../dvi-card/dvi/heat_curve_card.js";
 import "../dvi-card/dvi/history_card.js";
 import { HassAdapter } from "../hass-adapter.js";
-import { updateSidecarDiagram } from "./sidecar-diagram.js";
 
 const usageSummaryReady = import("./usage_summary_card.js?v=20260314-usage-presets-v3")
   .then(() => {
@@ -53,6 +52,11 @@ window.addEventListener("DOMContentLoaded", async () => {
     comp_icon: "binary_sensor.soft_starter_compressor",
     cv_pump_icon: "binary_sensor.circ_pump_cv",
     defrost_icon: "binary_sensor.four_way_valve_defrost",
+    circ_pump_warm_side: "binary_sensor.circ_pump_warm_side",
+    three_way_shunt_vv_open_close: "binary_sensor.three_way_shunt_vv_open_close",
+    circ_pump_geothermal: "binary_sensor.circ_pump_geothermal",
+    liquid_injection_solenoid_valve: "binary_sensor.liquid_injection_solenoid_valve",
+    heating_element: "binary_sensor.heating_element",
     sumalarm: "binary_sensor.sum_alarm_failure",
     open_request_entity: "binary_sensor.open_request",
     cv_curve_number: "number.cv_curve",
@@ -74,7 +78,6 @@ window.addEventListener("DOMContentLoaded", async () => {
 
   card.hass = hass;
   document.body.appendChild(card);
-  updateSidecarDiagram(card, hass.states);
 
   const isIpad = () =>
     /iPad/.test(navigator.userAgent) ||
@@ -105,7 +108,6 @@ window.addEventListener("DOMContentLoaded", async () => {
   setInterval(async () => {
     await hass.refresh();
     card.hass = hass;
-    updateSidecarDiagram(card, hass.states);
     refreshDiagramInteractions?.();
     if (usageAvailable) ensureUsageChip(card, hass);
   }, 2000);
@@ -314,33 +316,54 @@ function setupPopupHandler(hass) {
   const modalTitle = document.getElementById("modal-title");
   const modalBody = document.getElementById("modal-body");
   const modalClose = document.getElementById("modal-close");
+  let popupSequence = 0;
 
-  modalClose.onclick = () => modal.classList.remove("active");
+  modalClose.onclick = () => {
+    popupSequence++;
+    modal.classList.remove("active");
+  };
   modal.onclick = e => {
-    if (e.target === modal) modal.classList.remove("active");
+    if (e.target === modal) {
+      popupSequence++;
+      modal.classList.remove("active");
+    }
   };
 
   hass.popupCallback = data => {
     const { title, content } = data;
+    const sequence = ++popupSequence;
 
     if (content && content.type === "custom:history-card") {
       modalTitle.textContent = title || "Temperature History";
+      const loading = document.createElement("div");
+      loading.setAttribute("role", "status");
+      loading.style.cssText = "padding: 20px; text-align: center;";
+      loading.textContent = "Indlæser historik...";
+      modalBody.replaceChildren(loading);
 
       (async () => {
-        if (!window.Chart) {
+        try {
+          if (!window.Chart) {
             await import("https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js");
+          }
+          if (sequence !== popupSequence) return;
+          applyChartDarkMode();
+
+          const historyCard = document.createElement("history-card");
+          historyCard.setConfig({
+            sensor: content.sensor,
+            title: content.title || title
+          });
+          historyCard.hass = hass;
+
+          modalBody.replaceChildren(historyCard);
+        } catch (error) {
+          console.error("Could not load history popup:", error);
+          if (sequence === popupSequence) {
+            loading.textContent = "Kunne ikke indlæse historikvisningen.";
+            loading.removeAttribute("role");
+          }
         }
-        applyChartDarkMode();
-
-        const historyCard = document.createElement("history-card");
-        historyCard.setConfig({
-          sensor: content.sensor,
-          title: content.title || title
-        });
-        historyCard.hass = hass;
-
-        modalBody.innerHTML = "";
-        modalBody.appendChild(historyCard);
       })();
 
       modal.classList.add("active");
@@ -354,6 +377,7 @@ function setupPopupHandler(hass) {
         if (!window.Chart) {
             await import("https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js");
         }
+        if (sequence !== popupSequence) return;
         applyChartDarkMode();
 
         const heatCurveCard = document.createElement("heat-curve-card");

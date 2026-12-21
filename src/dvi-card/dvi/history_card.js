@@ -9,6 +9,8 @@ class HistoryCard extends HTMLElement {
     this._defrostData = null;
     this._period = null;
     this._chart = null;
+    this._loading = false;
+    this._loadSequence = 0;
   }
   
   connectedCallback() {
@@ -114,6 +116,8 @@ class HistoryCard extends HTMLElement {
   }
 
   applyTimeRange() {
+    if (this._loading) return;
+
     if (this._fromHour >= this._toHour) {
       this.showError('Fra tid skal være tidligere end til tid');
       return;
@@ -150,22 +154,36 @@ class HistoryCard extends HTMLElement {
     this.loadHistoryData();
   }
 
+  setLoading(loading) {
+    this._loading = loading;
+    const status = this.querySelector('.history-card__loading');
+    if (status) status.hidden = !loading;
+    const card = this.querySelector('ha-card');
+    if (card) card.setAttribute('aria-busy', String(loading));
+  }
+
   async loadHistoryData() {
+    const sequence = ++this._loadSequence;
     if (!this._config || !this._config.sensor) {
+      this.setLoading(false);
       return;
     }
 
     if (!this._selectedDate) {
+      this.setLoading(false);
       this.showError('Vælg en gyldig dato');
       return;
     }
 
+    const selectedDate = this._selectedDate;
+    const sensor = this._config.sensor;
     this._period = null;
     this._fullData = null;
     this._defrostData = null;
+    this.setLoading(true);
     
     try {
-      const url = `/api/history/${encodeURIComponent(this._config.sensor)}?date=${encodeURIComponent(this._selectedDate)}`;
+      const url = `/api/history/${encodeURIComponent(sensor)}?date=${encodeURIComponent(selectedDate)}`;
       const response = await fetch(url);
       const data = await response.json();
 
@@ -173,28 +191,33 @@ class HistoryCard extends HTMLElement {
         throw new Error(data?.error || 'Failed to load history');
       }
 
-      this._period = data.period || null;
-
-      if (this._config.sensor === 'defrost' || this._config.sensor === 'aux_heating') {
+      if (sensor === 'defrost' || sensor === 'aux_heating') {
+        if (sequence !== this._loadSequence) return;
+        this._period = data.period || null;
         this._defrostData = data.data || [];
         this.updateDefrostOnly();
         return;
       }
 
-      this._fullData = data.data || [];
-
-      if (this._config.sensor === 'evaporator_temp') {
-        const defrostUrl = `/api/history/defrost?date=${encodeURIComponent(this._selectedDate)}`;
+      let defrostData = null;
+      if (sensor === 'evaporator_temp') {
+        const defrostUrl = `/api/history/defrost?date=${encodeURIComponent(selectedDate)}`;
         const defrostResponse = await fetch(defrostUrl);
         if (defrostResponse.ok) {
-          const defrostData = await defrostResponse.json();
-          this._defrostData = defrostData.data || [];
+          const responseData = await defrostResponse.json();
+          defrostData = responseData.data || [];
         }
       }
 
+      if (sequence !== this._loadSequence) return;
+      this._period = data.period || null;
+      this._fullData = data.data || [];
+      this._defrostData = defrostData;
       this.updateChart();
     } catch (err) {
-      this.showError(err.message);
+      if (sequence === this._loadSequence) this.showError(err.message);
+    } finally {
+      if (sequence === this._loadSequence) this.setLoading(false);
     }
   }
   
@@ -389,7 +412,7 @@ class HistoryCard extends HTMLElement {
     const showDefrostTimeline = isDefrostOnly || this._config.sensor === 'evaporator_temp';
     
     this.innerHTML = `
-      <ha-card>
+      <ha-card aria-busy="${this._loading}">
         <div class="history-card">
           <div class="history-card__controls" style="padding: 10px 16px; display: grid; gap: 10px; border-bottom: 1px solid rgba(0,0,0,0.1);">
             <div style="display: flex; flex-wrap: wrap; gap: 8px; justify-content: center;">
@@ -421,6 +444,7 @@ class HistoryCard extends HTMLElement {
               <div style="font-size: 12px; color: #666; min-width: 120px;">${this.formatHourLabel(this._fromHour)} → ${this._toHour === 24 ? '24:00' : this.formatHourLabel(this._toHour)}</div>
             </div>
           </div>
+          <div class="history-card__loading" role="status" ${this._loading ? '' : 'hidden'} style="padding: 12px 16px; text-align: center;">Indlæser historik...</div>
           ${isDefrostOnly ? `
           <div class="history-card__defrost-timeline" id="defrost-timeline-${this._config.sensor}" style="padding: 40px 16px; position: relative;">
             <div style="font-size: 13px; color: #666; margin-bottom: 12px; display: flex; align-items: center; gap: 8px;">

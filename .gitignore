@@ -39,6 +39,7 @@ sidecar/
 !/src/sidecar/www/
 /src/sidecar/www/*
 !/src/sidecar/www/diagram/
+!/src/sidecar/www/dvi-card/
 !/src/sidecar/www/js/
 /src/sidecar/www/js/*
 !/src/sidecar/www/js/sidecar-diagram.js

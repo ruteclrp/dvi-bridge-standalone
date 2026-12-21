@@ -48,6 +48,7 @@ export function selectSidecarDiagram(states) {
   const layout = LAYOUTS[pumpType];
   const compressor = binaryState(states, "binary_sensor.soft_starter_compressor", "compressor", missing);
   const buffer = binaryState(states, "binary_sensor.circ_pump_warm_side", "buffer circulation", missing);
+  const hotWater = binaryState(states, "binary_sensor.three_way_shunt_vv_open_close", "hot water return", missing);
   const heating = binaryState(states, "binary_sensor.circ_pump_cv", "central heating circulation", missing);
   const element = binaryState(states, "binary_sensor.heating_element", "heating element", missing);
   const auxiliaryMode = states["select.aux_heating"]?.state;
@@ -58,8 +59,9 @@ export function selectSidecarDiagram(states) {
 
   let a4;
   let a5;
+  let defrost = false;
   if (pumpType === "AW") {
-    const defrost = binaryState(states, "binary_sensor.four_way_valve_defrost", "defrost", missing);
+    defrost = binaryState(states, "binary_sensor.four_way_valve_defrost", "defrost", missing);
     a4 = defrost
       ? compressor ? "A4-5-defrost-4.gif" : "A4-5-defrost.gif"
       : compressor ? "A4-5-4.gif" : "A4-5.gif";
@@ -79,12 +81,13 @@ export function selectSidecarDiagram(states) {
     tile("common", "A3-1.gif", layout.a3Left, 0, 194, 212),
     tile(typeFolder, a4, 0, 92, layout.a4Width, 288),
     tile(typeFolder, a5, layout.a5Left, 92, 174, 288),
-    tile("common", buffer ? "A9-1-4.gif" : "A9-0.gif", layout.a9Left, 92, 101, 288),
+    tile("common", buffer ? (hotWater ? "A9-vv-4.gif" : "A9-1-4.gif") : "A9-0.gif",
+      layout.a9Left, 92, 101, 288),
     tile("common", auxiliary, layout.a3Left, 212, 80, 85),
     tile("common", heating ? "A7-1-4.gif" : "A7-1.gif", layout.a7Left, 212, 114, 168),
     tile("common", heating ? "A8-1-4.gif" : "A8-1.gif", layout.a3Left, 297, 80, 83),
   ];
-  return { pumpType, layout, tiles, missing };
+  return { pumpType, layout, tiles, missing, defrost };
 }
 
 function percent(value, total) {
@@ -112,7 +115,7 @@ export function updateSidecarDiagram(card, states) {
     root.appendChild(stylesheet);
   }
 
-  const { pumpType, layout, tiles, missing } = selectSidecarDiagram(states);
+  const { pumpType, layout, tiles, missing, defrost } = selectSidecarDiagram(states);
   diagram.dataset.sidecarPump = pumpType;
   diagram.dataset.sidecarWarning = missing.length ? `Diagram status unavailable: ${missing.join(", ")}` : "";
   setStyle(diagram.style, "aspect-ratio", `${layout.width} / ${HEIGHT}`);
@@ -133,8 +136,8 @@ export function updateSidecarDiagram(card, states) {
     evaporator: 88,
     coldWarm: 66,
     coldCold: 93.5,
-    hp: 239.25 - layout.compressorShift,
-    lp: 187 - layout.compressorShift,
+    hp: (defrost ? 187 : 239.25) - layout.compressorShift,
+    lp: (defrost ? 239.25 : 187) - layout.compressorShift,
     tankCv: 335.5 + layout.tankShift,
     tankVv: 440 + layout.tankShift,
     cvForward: 401.5 + layout.tankShift,

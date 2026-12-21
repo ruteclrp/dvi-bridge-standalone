@@ -8,6 +8,7 @@ function states(overrides = {}) {
     "sensor.pump_type": "AW",
     "binary_sensor.soft_starter_compressor": "off",
     "binary_sensor.circ_pump_warm_side": "off",
+    "binary_sensor.three_way_shunt_vv_open_close": "off",
     "binary_sensor.circ_pump_cv": "off",
     "binary_sensor.heating_element": "off",
     "binary_sensor.four_way_valve_defrost": "off",
@@ -50,6 +51,29 @@ test("BW geothermal circulation is independent of compressor and buffer", () => 
     "binary_sensor.circ_pump_warm_side": "on",
   })));
   assert.deepEqual([selected[3], selected[4], selected[5]], ["A4-1-4.gif", "A5-1.gif", "A9-1-4.gif"]);
+});
+
+test("buffer return follows the warm-side pump and hot-water valve on AW and BW", () => {
+  for (const pumpType of ["AW", "BW"]) {
+    const values = states({ "sensor.pump_type": pumpType });
+    const bufferTile = () => names(selectSidecarDiagram(values))[5];
+    assert.equal(bufferTile(), "A9-0.gif");
+
+    values["binary_sensor.three_way_shunt_vv_open_close"].state = "on";
+    assert.equal(bufferTile(), "A9-0.gif");
+    values["binary_sensor.circ_pump_warm_side"].state = "on";
+    assert.equal(bufferTile(), "A9-vv-4.gif");
+    values["binary_sensor.three_way_shunt_vv_open_close"].state = "off";
+    assert.equal(bufferTile(), "A9-1-4.gif");
+    values["binary_sensor.circ_pump_warm_side"].state = "off";
+    assert.equal(bufferTile(), "A9-0.gif");
+    values["binary_sensor.circ_pump_warm_side"].state = "on";
+
+    values["binary_sensor.three_way_shunt_vv_open_close"].state = "unavailable";
+    const unknown = selectSidecarDiagram(values);
+    assert.equal(names(unknown)[5], "A9-1-4.gif");
+    assert.ok(unknown.missing.includes("hot water return"));
+  }
 });
 
 test("heating element and central heating use their actual signals", () => {
@@ -105,6 +129,7 @@ test("all selected artwork variants exist with their expected tile dimensions", 
       "binary_sensor.circ_pump_cv": "on", "binary_sensor.heating_element": "on" },
     { "binary_sensor.four_way_valve_defrost": "on", "select.aux_heating": "Automatic" },
     { "binary_sensor.four_way_valve_defrost": "on", "binary_sensor.soft_starter_compressor": "on" },
+    { "binary_sensor.circ_pump_warm_side": "on", "binary_sensor.three_way_shunt_vv_open_close": "on" },
     { "sensor.pump_type": "BW" },
     { "sensor.pump_type": "BW", "binary_sensor.circ_pump_geothermal": "on",
       "binary_sensor.soft_starter_compressor": "on" },
@@ -143,4 +168,43 @@ test("unchanged state does not reset GIF backgrounds", () => {
   values["binary_sensor.circ_pump_warm_side"].state = "on";
   updateSidecarDiagram(card, values);
   assert.equal(writes.filter(name => name === "background-image").length, 2);
+});
+
+test("AW defrost swaps compressor temperature positions and restores them afterwards", () => {
+  const properties = new Map();
+  const diagram = {
+    dataset: {},
+    style: {
+      getPropertyValue: name => properties.get(name) || "",
+      setProperty: (name, value) => properties.set(name, value),
+    },
+  };
+  const card = { shadowRoot: { getElementById: () => diagram, querySelector: () => true } };
+  const values = states({ "binary_sensor.soft_starter_compressor": "on" });
+  const positions = () => [properties.get("--sidecar-hp"), properties.get("--sidecar-lp")];
+
+  updateSidecarDiagram(card, values);
+  const normal = positions();
+  assert.notEqual(normal[0], normal[1]);
+
+  values["binary_sensor.four_way_valve_defrost"].state = "on";
+  updateSidecarDiagram(card, values);
+  assert.deepEqual(positions(), [normal[1], normal[0]]);
+  assert.ok(diagram.dataset.sidecarImages.includes("A5-2-defrost-4.gif"));
+
+  values["binary_sensor.four_way_valve_defrost"].state = "off";
+  updateSidecarDiagram(card, values);
+  assert.deepEqual(positions(), normal);
+
+  values["binary_sensor.four_way_valve_defrost"].state = "unavailable";
+  updateSidecarDiagram(card, values);
+  assert.deepEqual(positions(), normal);
+  assert.match(diagram.dataset.sidecarWarning, /defrost/);
+
+  values["sensor.pump_type"].state = "BW";
+  updateSidecarDiagram(card, values);
+  const bwNormal = positions();
+  values["binary_sensor.four_way_valve_defrost"].state = "on";
+  updateSidecarDiagram(card, values);
+  assert.deepEqual(positions(), bwNormal);
 });

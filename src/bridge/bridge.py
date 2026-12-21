@@ -413,7 +413,7 @@ coil_names_aw = {
 # Coil names for BW (Brine-to-Water/Geothermal) type
 coil_names_bw = {
     0: "Soft starter Compressor",
-    # 1: excluded (AW-only: 3-Way shunt VV open/close)
+    1: "3-Way shunt VV open/close",
     2: "Start/stop expansion valve",
     3: "Heating element",
     4: "Circ. pump warm side",

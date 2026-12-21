@@ -115,12 +115,19 @@ python webbridge.py
 The standalone sidecar uses its own AW (678 x 380) and BW (705 x 380) diagram
 tiles from `src/sidecar/www/diagram`; the Home Assistant card is unchanged.
 The compressor and buffer-circulation pump are independent. AW defrost changes
-the refrigerant diagram and stops the fan animation; outside defrost, the
-compressor signal is used as the fan proxy because there is no separate fan
-signal. BW source circulation follows the geothermal pump. Central-heating
-circulation follows the CV pump. The auxiliary heater symbol is shown in
+the refrigerant diagram, swaps the compressor temperature indicator positions,
+and stops the fan animation; each indicator retains its own sensor history.
+Outside defrost, the compressor signal is used as the fan proxy because there
+is no separate fan signal. BW source circulation follows the geothermal pump.
+Central-heating circulation follows the CV pump. The auxiliary heater symbol is shown in
 Automatic mode, and its animation follows the heating-element signal. Missing
 or unavailable diagram states are identified by an on-diagram warning.
+
+For both AW and BW, warm-side circulation animates the lower buffer-tank circuit
+by default, or the upper circuit when the hot-water shunt (RE10) is on.
+Only the selected circuit is drawn; when circulation is off, only the static
+lower circuit is shown.
+If the shunt state is unavailable, the lower circuit is shown with a warning.
 
 The sidecar continues to run if the optional usage-summary module is absent,
 with a warning and no usage chip. If the module is present, the chip is enabled.

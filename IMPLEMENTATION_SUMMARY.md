@@ -23,8 +23,8 @@ Added `detect_pump_type()` function that:
 - Coil 9: "Liquid injection solenoid valve"
 - Coil 14: "Sum alarm failure"
 
-**BW Type** (`coil_names_bw`): Excludes AW-only coils, renames coil 8:
-- Coil 1: EXCLUDED (AW-only)
+**BW Type** (`coil_names_bw`): Includes the shared hot-water shunt coil, excludes AW-only coils, and renames coil 8:
+- Coil 1: "3-Way shunt VV open/close"
 - Coil 5: NOT USED
 - Coil 8: "Circ. pump geothermal" (renamed)
 - Coil 9: NOT USED

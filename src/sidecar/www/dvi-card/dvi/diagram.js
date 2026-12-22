@@ -444,7 +444,12 @@ export function buildDiagramView({ hass, config, pumpType }) {
 			: "var(--disabled-text-color)";
 
 	const infoEntities = Array.isArray(config.info_entities) ? config.info_entities : [];
-	const cvEntities = Array.isArray(config.cv_entities) ? config.cv_entities : [];
+	const cvEntities = Array.isArray(config.cv_entities) ? config.cv_entities.filter((row) => {
+		const entityId = typeof row === "string" ? row : row?.entity;
+		if (!entityId) return true;
+		return entityId !== config.heating_config &&
+			!/^select\..*central_heating_config(?:_\d+)?$/.test(entityId);
+	}) : [];
 	const vvEntities = Array.isArray(config.vv_entities) ? config.vv_entities : [];
 	const auxEntities = Array.isArray(config.aux_entities) ? config.aux_entities : [];
 	const heatpumpEntities = config.heatpump_state ? [config.heatpump_state] : [];

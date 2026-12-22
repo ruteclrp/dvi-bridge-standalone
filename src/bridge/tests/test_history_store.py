@@ -273,7 +273,7 @@ class HistoryAPITests(unittest.TestCase):
             self.namespace["HISTORY_DIRECTORY"] = Path(directory)
             today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
             yesterday = today - timedelta(days=1)
-            store.sample({"Outdoor": -5}, timestamp=yesterday.timestamp() + 10)
+            store.sample({"Outdoor": -5, "SV F9": 37.5}, timestamp=yesterday.timestamp() + 10)
             store.sample({"Outdoor": -2}, timestamp=yesterday.timestamp() + 20)
             store.sample({"Outdoor": 1}, timestamp=today.timestamp())
             client = self.app.test_client()
@@ -290,6 +290,11 @@ class HistoryAPITests(unittest.TestCase):
             })
             self.assertEqual(client.get("/api/history/unknown").status_code, 404)
             self.assertEqual(client.get("/api/history/outdoor_temp?date=invalid").status_code, 400)
+            solar = client.get("/api/history/sv_f9_temp?date=" + yesterday.date().isoformat())
+            self.assertEqual(solar.status_code, 200)
+            self.assertEqual(solar.get_json()["data"], [
+                {"timestamp": yesterday.timestamp() + 10, "value": 37.5},
+            ])
 
 
 if __name__ == "__main__":

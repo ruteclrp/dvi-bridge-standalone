@@ -162,16 +162,16 @@ def _refresh_static_values() -> None:
         result = subprocess.run(
             [sys.executable, STATIC_VALUES_SCRIPT],
             cwd=os.path.dirname(STATIC_VALUES_SCRIPT),
+            env={**os.environ, "SERIAL_PORT": serial_port},
             timeout=60,
             capture_output=True,
             text=True,
         )
         print(result.stdout, end="")
         if result.returncode != 0:
-            print(f"⚠️ read_static_values_modbustk.py exited with code {result.returncode}")
+            print(f"⚠️ Static refresh incomplete (exit {result.returncode}); using saved configuration where available")
             if result.stderr:
                 print(result.stderr, end="")
-            return
         load_dotenv(override=True)
     except Exception as e:
         print(f"⚠️ Failed to run read_static_values_modbustk.py: {e}")
@@ -210,6 +210,20 @@ def _ensure_pump_id() -> Optional[str]:
     return os.getenv("FABNR") or None
 
 PUMP_ID: Optional[str] = _ensure_pump_id()
+
+def load_static_features() -> tuple[str, int, int]:
+    try:
+        pump_type = os.environ["PUMP_TYPE"]
+        heating_config = int(os.environ["CENTRAL_HEATING_CONFIG"])
+        sv_installed = int(os.environ["SV_INSTALLED"])
+    except (KeyError, ValueError) as error:
+        raise RuntimeError("Missing or invalid startup configuration; check the static refresh and restart the bridge") from error
+    if pump_type not in {"AW", "BW"} or heating_config not in {0, 1, 2} or sv_installed not in {0, 1}:
+        raise RuntimeError("Invalid PUMP_TYPE, CENTRAL_HEATING_CONFIG or SV_INSTALLED; check the static refresh")
+    return pump_type, heating_config, sv_installed
+
+
+PUMP_TYPE, CENTRAL_HEATING_CONFIG, SV_INSTALLED = load_static_features()
 SWBOT: Optional[str] = os.getenv("SWBOT") or None
 SWTOP: Optional[str] = os.getenv("SWTOP") or None
 INSTALL_DD: Optional[str] = os.getenv("INSTALL_DD") or None
@@ -255,30 +269,6 @@ MQTT_USER: Optional[str] = os.getenv("MQTT_USER") or None
 MQTT_PASS: Optional[str] = os.getenv("MQTT_PASS") or None
 MQTT_HOST = os.getenv("MQTT_HOST", "127.0.0.1")
 MQTT_PORT = int(os.getenv("MQTT_PORT", "1883"))
-
-# Detect pump type from register 0x15 (0=AW, 1=BW)
-PUMP_TYPE = None  # Will be determined from register 0x15
-
-def detect_pump_type() -> Optional[str]:
-    """Read register 0x15 to determine pump type: 0=AW (Air-to-Water), 1=BW (Brine-to-Water/Geothermal)"""
-    try:
-        with modbus_lock:
-            payload = struct.pack('>HH', 0x15, 0x0000)
-            response = instrument._perform_command(6, payload)
-            _, value = struct.unpack('>HH', response)
-            if value == 0:
-                print("✅ Detected pump type: AW (Air-to-Water) (register 0x15 = 0)")
-                return "AW"
-            elif value == 1:
-                print("✅ Detected pump type: BW (Brine-to-Water/Geothermal) (register 0x15 = 1)")
-                return "BW"
-            else:
-                print(f"⚠️ Unknown pump type value in register 0x15: {value}")
-                return None
-    except Exception as e:
-        print(f"❌ Failed to read pump type from register 0x15: {e}")
-        return None
-
 
 # MQTT setup
 mqtt_client = mqtt.Client()
@@ -477,16 +467,12 @@ fc04_labels_bw = {
     "sensor_14": "Cold side cold"    # BW-specific
 }
 
-def filter_fc04_by_type(pump_type: Optional[str]) -> dict:
+def filter_fc04_by_type(pump_type: Optional[str], sv_installed: int = 0) -> dict:
     """Return only the FC04 sensors applicable to the detected pump type"""
-    if pump_type is None:
-        return fc04_labels_aw  # If type unknown, return AW
-    elif pump_type == "AW":
-        return fc04_labels_aw
-    elif pump_type == "BW":
-        return fc04_labels_bw
-    else:
-        return fc04_labels_aw
+    sensors = dict(fc04_labels_bw if pump_type == "BW" else fc04_labels_aw)
+    if sv_installed == 1:
+        sensors["sensor_9"] = "SV F9"
+    return sensors
 
 def update_fc04_readings(raw_readings, pump_type, sv_installed, inputs):
     active_fc04 = filter_fc04_by_type(pump_type)
@@ -561,36 +547,14 @@ def write_fc06(register, value):
 def resolve_curve_register(which: str) -> Optional[dict]:
     """
     which: "-12" or "12"
-    Returns {'read': int, 'write': int} for the current central heating config (0x1A).
+    Returns {'read': int, 'write': int} using the startup heating configuration.
     """
-    raw_val = read_via_fc06(0x1A)
-    if raw_val is None:
-        print("⚠️ Could not read 0x1A to resolve curve register")
-        return None
-
-    last_writes["central_heating_config_raw"] = raw_val
-
-    if raw_val == 0:
-        # write: 0x12F / 0x130 → read: 0x02F / 0x030
-        write_map = {"12": 0x12F, "-12": 0x130}
-        read_map  = {"12": 0x2F,  "-12": 0x30}
-    elif raw_val == 1:
-        # write: 0x131 / 0x132 → read: 0x031 / 0x032
-        write_map = {"12": 0x131, "-12": 0x132}
-        read_map  = {"12": 0x31,  "-12": 0x32}
-    elif raw_val == 2:
-        # write: 0x133 / 0x134 → read: 0x033 / 0x034
-        write_map = {"12": 0x133, "-12": 0x134}
-        read_map  = {"12": 0x33,  "-12": 0x34}
-    else:
-        print(f"⚠️ Unknown 0x01A value {raw_val}, cannot resolve curve register")
-        return None
-
-    if which not in write_map:
+    config = CURVE_MAPS[CENTRAL_HEATING_CONFIG]
+    if which not in config["write"]:
         print(f"⚠️ Unknown curve selector '{which}'")
         return None
 
-    return {"read": read_map[which], "write": write_map[which]}
+    return {"read": config["read"][which], "write": config["write"][which]}
 
 
 # --- MQTT command handling for Modbus writes ---
@@ -603,7 +567,6 @@ command_map = {
     "dvi/command/vvschedule": {"register": 0x10C, "scale": 1},
     "dvi/command/tvstate": {"register": 0x10F, "scale": 1},
     "dvi/command/heatpumpstate": {"register": 0x19C, "scale": 1},
-    "dvi/command/centralheatingconfig": {"register": 0x11A, "scale": 1},
     "dvi/command/cvmax": {"register": 0x11B, "scale": 1},
     "dvi/command/cvmin": {"register": 0x11C, "scale": 1},
 #    "dvi/command/outdoorcal": {"register": 0x18D, "scale": 1}, 
@@ -620,9 +583,6 @@ select_map = {
     "dvi/command/vvschedule": {"Timer": 0, "Constant on": 1, "Constant off": 2},
     "dvi/command/tvstate": {"Off": 0, "Automatic": 1, "Backup operation": 2},
     "dvi/command/heatpumpstate": {"Stand by": 2, "On": 4},
-    "dvi/command/centralheatingconfig": {"Under floor heating w/o shunt": 0,
-                                           "Under floor heating w. shunt": 1,
-                                           "Radiator and mixed systems": 2}
 }
 
 def on_message(client, userdata, msg):
@@ -917,9 +877,6 @@ mode_options = {
     "vv_schedule": ["Timer", "Constant on", "Constant off"],
     "aux_heating": ["Off", "Automatic", "Backup operation"],
     "heatpump_state": ["Stand by", "On"],
-    "central_heating_config": ["Under floor heating w/o shunt",
-                               "Under floor heating w. shunt",
-                               "Radiator and mixed systems"]
 }
 
 # --- Samlet discovery-funktion (placeret EFTER fc06_registers/special_fc06/mode_options) ---
@@ -929,7 +886,14 @@ def publish_all_discovery() -> None:
 
     # Filter coils and sensors based on detected pump type (AW vs BW)
     active_coils = filter_coils_by_type(PUMP_TYPE)
-    active_fc04 = filter_fc04_by_type(PUMP_TYPE)
+    active_fc04 = filter_fc04_by_type(PUMP_TYPE, SV_INSTALLED)
+
+    mqtt_client.publish(
+        "homeassistant/select/dvi_fc06_central_heating_config/config", "", retain=True,
+    )
+    all_temperature_keys = set(fc04_labels_aw) | set(fc04_labels_bw) | {"sensor_9"}
+    for key in all_temperature_keys - active_fc04.keys():
+        mqtt_client.publish(f"homeassistant/sensor/dvi_fc04_{key}/config", "", retain=True)
 
     # Coils -> binary_sensors
     for idx, label in active_coils.items():
@@ -952,20 +916,11 @@ def publish_all_discovery() -> None:
         publish_discovery_sensor(
             name=label,
             unique_id=f"dvi_fc04_{key}",
-            value_template=f"{{{{ value_json.input_registers['{label}'] }}}}",
+            value_template=f"{{{{ value_json.input_registers.get('{label}', 'unknown') }}}}",
             unit="°C",
             device_class="temperature",
             state_class="measurement"
         )
-
-    publish_discovery_sensor(
-        name="SV F9",
-        unique_id="dvi_fc04_sensor_9",
-        value_template="{{ value_json.input_registers.get('SV F9', 'unknown') }}",
-        unit="°C",
-        device_class="temperature",
-        state_class="measurement"
-    )
 
     # Special FC04 cases
     publish_discovery_sensor(
@@ -1036,6 +991,16 @@ def publish_all_discovery() -> None:
                 )
                 print("🟢 Published binary sensor discovery: sv_installed")
 
+            elif label == "central_heating_config":
+                publish_discovery_sensor(
+                    name="Central heating configuration",
+                    unique_id="dvi_static_central_heating_config",
+                    value_template="""{% set map = {0: 'Under floor heating w/o shunt',
+                        1: 'Under floor heating w. shunt', 2: 'Radiator and mixed systems'} %}
+                        {{ map[value_json.write_registers['central_heating_config']] }}""",
+                    entity_category="diagnostic",
+                )
+
             elif label in mode_options:
                 cmd_topic = {
                     "cv_mode": "dvi/command/cvstate",
@@ -1044,7 +1009,6 @@ def publish_all_discovery() -> None:
                     "vv_schedule": "dvi/command/vvschedule",
                     "aux_heating": "dvi/command/tvstate",
                     "heatpump_state": "dvi/command/heatpumpstate",
-                    "central_heating_config": "dvi/command/centralheatingconfig"
                 }[label]
 
                 mapping = {
@@ -1054,36 +1018,18 @@ def publish_all_discovery() -> None:
                     "vv_schedule": {0: "Timer", 1: "Constant on", 2: "Constant off"},
                     "aux_heating": {0: "Off", 1: "Automatic", 2: "Backup operation"},
                     "heatpump_state": {2: "Stand by", 4: "On"},
-                    "central_heating_config": {
-                        0: "Under floor heating w/o shunt",
-                        1: "Under floor heating w. shunt",
-                        2: "Radiator and mixed systems"
-                    }
                 }[label]
 
-                if label == "central_heating_config":
-                    publish_discovery_select(
-                        name=label,
-                        unique_id=f"dvi_fc06_{label}",
-                        command_topic=cmd_topic,
-                        state_template=f"""
-                          {{% set map = {mapping} %}}
-                          {{{{ map[value_json.write_registers['{label}']] }}}}
-                        """,
-                        options=mode_options[label],
-                        entity_category="config"
-                    )
-                else:
-                    publish_discovery_select(
-                        name=label,
-                        unique_id=f"dvi_fc06_{label}",
-                        command_topic=cmd_topic,
-                        state_template=f"""
-                          {{% set map = {mapping} %}}
-                          {{{{ map[value_json.write_registers['{label}']] }}}}
-                        """,
-                        options=mode_options[label]
-                   )
+                publish_discovery_select(
+                    name=label,
+                    unique_id=f"dvi_fc06_{label}",
+                    command_topic=cmd_topic,
+                    state_template=f"""
+                      {{% set map = {mapping} %}}
+                      {{{{ map[value_json.write_registers['{label}']] }}}}
+                    """,
+                    options=mode_options[label]
+                )
                 print(f"🟢 Published select discovery: {label} -> {cmd_topic}")
 
             elif label == "cv_curve":
@@ -1335,34 +1281,32 @@ last_history_sample = 0
 
 last_coils = {}
 last_inputs = {}
-last_writes = {}
+last_writes = {
+    "central_heating_config": CENTRAL_HEATING_CONFIG,
+    "sv_installed": SV_INSTALLED,
+}
 last_published = None
+FC04_REGISTERS = sorted(
+    int(key.split("_")[1]) for key in filter_fc04_by_type(PUMP_TYPE, SV_INSTALLED)
+)
 
 # Curve configuration maps (for command processing)
 CURVE_MAPS = {
     0: {
-        "write": {12: 0x12F, -12: 0x130},
-        "read": {12: 0x2F, -12: 0x30},
+        "write": {"12": 0x12F, "-12": 0x130},
+        "read": {"12": 0x2F, "-12": 0x30},
     },
     1: {
-        "write": {12: 0x131, -12: 0x132},
-        "read": {12: 0x31, -12: 0x32},
+        "write": {"12": 0x131, "-12": 0x132},
+        "read": {"12": 0x31, "-12": 0x32},
     },
     2: {
-        "write": {12: 0x133, -12: 0x134},
-        "read": {12: 0x33, -12: 0x34},
+        "write": {"12": 0x133, "-12": 0x134},
+        "read": {"12": 0x33, "-12": 0x34},
     },
 }
 
-# Detect pump type before starting main loop
-PUMP_TYPE = detect_pump_type()
-# TESTING OVERRIDE: Uncomment the next line to force BW mode for Home Assistant testing
-# PUMP_TYPE = "BW"
-if PUMP_TYPE:
-    pump_desc = "Air-to-Water" if PUMP_TYPE == "AW" else "Brine-to-Water/Geothermal"
-    print(f"✅ Operating in {PUMP_TYPE} ({pump_desc}) mode")
-else:
-    print("⚠️ Could not detect pump type, defaulting to AW (Air-to-Water) configuration")
+print(f"✅ Startup configuration: pump={PUMP_TYPE}, heating={CENTRAL_HEATING_CONFIG}, SV={SV_INSTALLED}")
 
 # Start MQTT and push net config once at startup
 mqtt_client.connect(MQTT_HOST, MQTT_PORT, 60)
@@ -1397,12 +1341,12 @@ while not shutdown_requested.is_set():
     # FC04 sensors every 17s
     if now - last_fc04_update >= 17:
         fc04_raw = {}
-        for reg in range(0x01, 0x0F):
+        for reg in FC04_REGISTERS:
             val = read_input(reg, signed=True)
             if val is not None:
                 fc04_raw[f"sensor_{reg}"] = val
 
-        update_fc04_readings(fc04_raw, PUMP_TYPE, last_writes.get("sv_installed"), last_inputs)
+        update_fc04_readings(fc04_raw, PUMP_TYPE, SV_INSTALLED, last_inputs)
 
         # EM23 power (FC04) - 32-bit value from MSW (0x23) and LSW (0x24)
         msw = read_input(0x23)
@@ -1436,10 +1380,8 @@ while not shutdown_requested.is_set():
             0xA2: "vv_hours",
             0xA3: "heating_hours",
             0xD0: "curve_temp",
-            0x1A: "central_heating_config",
             0x1B: "cv_max",
             0x1C: "cv_min",
-            0x29: "sv_installed"
 #            0x8D: "outdoor_cal"
         }
 
@@ -1461,24 +1403,11 @@ while not shutdown_requested.is_set():
                     last_writes[label] = round(val * mult, decimals)
                 else:
                     last_writes[label] = val
-                if label == "sv_installed" and val != 1:
-                    last_inputs.pop("SV F9", None)
 
-        # Use numeric config value to decide curve_set registers
-        config_val = last_writes.get("central_heating_config")
+        # Use startup M6 configuration to decide curve_set registers.
+        config_val = CENTRAL_HEATING_CONFIG
         if isinstance(config_val, int):
-            curve_maps = {
-                0: {
-                    "read": {"12": 0x2F, "-12": 0x30},
-                },
-                1: {
-                    "read": {"12": 0x31, "-12": 0x32},
-                },
-                2: {
-                    "read": {"12": 0x33, "-12": 0x34},
-                },
-            }
-            curve_cfg = curve_maps.get(config_val)
+            curve_cfg = CURVE_MAPS.get(config_val)
             if curve_cfg:
                 # FC06 on write addresses can change the curve; poll readback addresses only.
                 for key, reg in curve_cfg["read"].items():
@@ -1494,7 +1423,7 @@ while not shutdown_requested.is_set():
     if now - last_history_sample >= HISTORY_SAMPLE_INTERVAL:
         # Build history sensors dict based on available sensors
         history_sensors = {}
-        active_fc04 = filter_fc04_by_type(PUMP_TYPE)
+        active_fc04 = filter_fc04_by_type(PUMP_TYPE, SV_INSTALLED)
         
         # Only include sensors that are applicable to this pump type
         for sensor_label in active_fc04.values():

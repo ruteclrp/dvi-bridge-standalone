@@ -53,6 +53,7 @@ class HeatCurvePollingTests(unittest.TestCase):
                     "last_writes": {},
                     "read_via_fc06": read,
                 }
+                load_definitions(path, {"CURVE_MAPS"}, ns)
                 exec(code, ns)
                 self.assertEqual(reads, list(registers))
                 self.assertEqual(ns["last_writes"], {
@@ -90,25 +91,17 @@ class SVF9Tests(unittest.TestCase):
             update({}, pump_type, 1, inputs)
             self.assertNotIn("SV F9", inputs)
 
-    def test_sv_status_poll_clears_cached_f9_immediately(self):
-        path = ROOT / "bridge/bridge.py"
-        tree = ast.parse(path.read_text())
-        loop = next(
-            node for node in ast.walk(tree)
-            if isinstance(node, ast.For)
-            and ast.unparse(node.iter) == "fc06_regs_60s.items()"
-        )
-        ns = {
-            "fc06_regs_60s": {0x29: "sv_installed"},
-            "signed_fc06": set(),
-            "fc06_adjustments": {},
-            "last_writes": {"sv_installed": 1},
-            "last_inputs": {"SV F9": 37.5},
-            "read_via_fc06": lambda _reg, signed: 0,
-        }
-        exec(compile(ast.Module(body=[loop], type_ignores=[]), str(path), "exec"), ns)
-        self.assertEqual(ns["last_writes"]["sv_installed"], 0)
-        self.assertNotIn("SV F9", ns["last_inputs"])
+    def test_startup_features_select_active_temperature_sensors(self):
+        select = self.bridge["filter_fc04_by_type"]
+        for pump_type in ("AW", "BW"):
+            for sv in (0, 1):
+                with self.subTest(pump_type=pump_type, sv=sv):
+                    sensors = select(pump_type, sv)
+                    self.assertIn("sensor_7", sensors)
+                    self.assertEqual("sensor_6" in sensors, pump_type == "AW")
+                    self.assertEqual("sensor_13" in sensors, pump_type == "BW")
+                    self.assertEqual("sensor_14" in sensors, pump_type == "BW")
+                    self.assertEqual("sensor_9" in sensors, sv == 1)
 
     def test_webbridge_clears_f9_when_value_is_removed(self):
         entity_map = {}

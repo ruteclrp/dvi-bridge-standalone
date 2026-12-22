@@ -86,6 +86,36 @@ A configured device that cannot be opened reports an error; the bridge does not
 silently fall back to another port. Ensure the service user has permission to
 access the selected device, then restart the bridge after changing the setting.
 
+#### Startup hardware configuration (M1, M6 and M21)
+
+The static-value reader reads these settings once on each bridge start and
+automatically caches them in `.env`. They are not polled during normal operation
+or re-read when Home Assistant reconnects.
+
+| Pump setting | Register | Cached setting | Meaning |
+| --- | --- | --- | --- |
+| M1 | `0x15` | `PUMP_TYPE` | `0` = LV/AW, `1` = JV/BW; cached as `AW` or `BW` |
+| M6 | `0x1A` | `CENTRAL_HEATING_CONFIG` | `0` = underfloor without shunt, `1` = underfloor with shunt, `2` = radiator/mixed |
+| M21 | `0x29` | `SV_INSTALLED` | `0` = no solar installation, `1` = solar installed |
+
+M1 selects the temperature sensors that are polled, published and recorded:
+F6 (Evaporator) is AW-only; F13/F14 (brine temperatures) are BW-only.
+**F7 (Outdoor) remains active on both types.** F9 is enabled only when M21 is `1`.
+Discovery entries for inactive temperature sensors are removed on startup.
+Previously recorded history is retained according to the normal retention policy.
+
+M6 is installation configuration, not an operating mode. It is no longer
+editable through HA, the card's CV chip, MQTT commands or the sidecar; HA exposes
+it as a read-only diagnostic sensor instead and removes the old select discovery.
+Normal heat-curve adjustments remain available and use the startup M6 value.
+Change M1/M6/M21 on the pump during system configuration, then restart the bridge
+to apply the new configuration. Do not edit the cached values as overrides.
+
+If a static refresh fails, the bridge logs a warning and can use previously
+saved, valid configuration. Missing or invalid cached settings fail startup
+rather than guessing the pump type or heating system.
+Update both `bridge.py` and `read_static_values_modbustk.py` together.
+
 ### 5. Test the bridge manually
 
 ```bash

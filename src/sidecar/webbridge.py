@@ -555,6 +555,7 @@ def api_history(sensor_name):
             "compressor_lp_temp": "Compressor LP",
             "cold_side_warm_temp": "Cold side warm",
             "cold_side_cold_temp": "Cold side cold",
+            "sv_f9_temp": "SV F9",
             "defrost": "Defrost",
             "aux_heating": "Aux heating"
         }

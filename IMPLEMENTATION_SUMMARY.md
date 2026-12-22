@@ -1,7 +1,8 @@
 # AW/BW Pump Type Detection Implementation
 
 ## Summary
-Successfully implemented automatic pump type detection and element filtering for DVI heat pumps based on FC06 register 0x15.
+Automatic pump type detection and element filtering for DVI heat pumps uses
+startup static configuration from FC06 registers 0x15 (M1), 0x1A (M6) and 0x29 (M21).
 
 ## Pump Types
 - **AW (Air-to-Water)**: Register 0x15 = 0
@@ -10,10 +11,11 @@ Successfully implemented automatic pump type detection and element filtering for
 ## Changes Made
 
 ### 1. Pump Type Detection Function
-Added `detect_pump_type()` function that:
-- Reads FC06 register 0x15 at startup
-- Returns "AW" for value 0, "BW" for value 1
-- Falls back to AW configuration if detection fails
+The static-value reader:
+- Reads M1, M6 and M21 once per bridge start and caches the validated values in `.env`
+- Maps M1 value 0 to "AW" and value 1 to "BW"
+- Retains the last valid cache if refresh fails, with a warning
+- Fails bridge startup if required cached configuration is missing or invalid
 
 ### 2. Coil Definitions (FC01)
 **AW Type** (`coil_names_aw`): All coils including:
@@ -40,10 +42,13 @@ Added `detect_pump_type()` function that:
 - Sensor 0x0E (0x14): "Cold side cold" (BW-specific)
 
 **Note**: "Storage tank VV" (sensor 0x03) is valid for BOTH types - VV refers to domestic hot water, not pump type.
+F7 (Outdoor) is also shared. F9 is polled, published and recorded only when M21
+indicates that SV is installed.
 
 ### 4. FC06 Registers
-- ALL FC06 registers remain valid for both pump types
-- No filtering applied to FC06 registers
+- M1, M6 and M21 are startup-only configuration, not periodic reads.
+- M6 is a read-only diagnostic; its old writable select is removed.
+- Heat-curve commands and readbacks use the startup M6 value.
 
 ### 5. Filter Functions
 Added three filter functions:
@@ -59,7 +64,7 @@ Modified the following functions to use filtered elements:
 - History sampling: Only samples applicable sensors
 
 ### 7. Startup Sequence
-1. Detect pump type from register 0x15
+1. Refresh and validate M1/M6/M21 via the static-value reader
 2. Print detected type with description
 3. Connect to MQTT
 4. Publish filtered discovery configs to Home Assistant
@@ -70,7 +75,7 @@ Modified the following functions to use filtered elements:
 2. **Clean UI**: Home Assistant only shows relevant entities
 3. **Correct Naming**: BW pumps see "Circ. pump geothermal" instead of "4-way valve defrost"
 4. **Geothermal Support**: BW pumps can monitor geothermal loop temperatures
-5. **Backward Compatible**: Falls back to AW configuration if detection fails
+5. **Explicit configuration**: Uses a valid saved cache or reports a startup error instead of guessing AW
 
 ## Testing
 - Syntax check: ✅ PASSED

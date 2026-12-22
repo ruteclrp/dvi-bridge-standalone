@@ -42,6 +42,29 @@ function tileNames(result) {
 	return result.tiles.map(({ path }) => path.split("/").pop());
 }
 
+test("CV chip omits legacy M6 controls while retaining normal mode controls", () => {
+	const result = buildDiagramView({
+		hass: { states: states() },
+		config: {
+			...config,
+			heating_config: "select.custom_system_type",
+			cv_entities: [
+				"select.cv_mode",
+				"select.custom_system_type",
+				{ entity: "select.dvi_aw_central_heating_config" },
+				{ type: "section", label: "Settings" },
+				"select.cv_night",
+			],
+		},
+		pumpType: "AW",
+	});
+	assert.deepEqual(result.chipGroups.cv.entities, [
+		"select.cv_mode",
+		{ type: "section", label: "Settings" },
+		"select.cv_night",
+	]);
+});
+
 test("AW artwork shows injection during normal compressor operation, but not during defrost", () => {
 	const values = states({
 		"binary_sensor.soft_starter_compressor": "on",

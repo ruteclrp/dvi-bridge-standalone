@@ -301,15 +301,12 @@ ENTITY_MAP = {
     },
     "mapping": {2: "Stand by", 4: "On"}
   },
-  "select.central_heating_config": {
+  "sensor.central_heating_config": {
     "source": ("write_registers", "central_heating_config"),
-    "domain": "select",
-    "command_topic": "dvi/command/centralheatingconfig",
+    "domain": "sensor",
     "attributes": {
-      "options": ["Under floor heating w/o shunt", "Under floor heating w. shunt", "Radiator and mixed systems"],
       "friendly_name": "Varmesystemtype"
-    },
-    "mapping": {0: "Under floor heating w/o shunt", 1: "Under floor heating w. shunt", 2: "Radiator and mixed systems"}
+    }
   },
   # FC06 numbers
   "number.cv_curve": {

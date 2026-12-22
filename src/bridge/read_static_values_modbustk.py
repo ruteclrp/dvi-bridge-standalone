@@ -9,9 +9,13 @@ direkte fra DVI'en via modbus_tk og skriver resultaterne til:
 Kør dette script på en Pi, der er direkte forbundet til DVI'en (uden STM32-bridge).
 """
 
+from __future__ import annotations
+
 import json
 import os
+import stat
 import sys
+import tempfile
 import time
 
 import serial
@@ -30,6 +34,12 @@ SWTOP_ADDR = 155
 INDA_ADDR = 151  # installation date (INDA)
 SEDA_ADDR = 152  # service date (SEDA)
 QUANTITY = 1
+
+STATIC_FEATURE_REGISTERS = {
+    "PUMP_TYPE": (0x15, {0: "AW", 1: "BW"}),
+    "CENTRAL_HEATING_CONFIG": (0x1A, {0: "0", 1: "1", 2: "2"}),
+    "SV_INSTALLED": (0x29, {0: "0", 1: "1"}),
+}
 
 # Filer placeres i samme dir som dette script
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -52,6 +62,18 @@ def open_master():
     master = modbus_rtu.RtuMaster(ser, interchar_multiplier=20, interframe_multiplier=40)
     master.set_timeout(2.0)
     return master
+
+
+def read_static_features(master):
+    features = {}
+    for key, (register, values) in STATIC_FEATURE_REGISTERS.items():
+        echoed_register, value = master.execute(
+            SLAVE_ADDR, FUNCTION_CODE, register, output_value=0,
+        )
+        if echoed_register != register or value not in values:
+            raise ValueError(f"Invalid {key} response from 0x{register:02X}: {(echoed_register, value)}")
+        features[key] = values[value]
+    return features
 
 
 def read_fabnr_raw(master):
@@ -146,41 +168,62 @@ def convert_sw_to_float(sw_seq):
     return float(s), s  # både float og strengrepræsentation
 
 
-def _update_env_key(key: str, value: str, *, force: bool = False):
+def _update_env_keys(values: dict[str, str], *, force: bool = False):
     env_lines = []
+    original_stat = None
     if os.path.isfile(ENV_PATH):
-        try:
-            with open(ENV_PATH, "r", encoding="utf-8") as f:
-                env_lines = f.readlines()
-        except Exception:
-            env_lines = []
+        original_stat = os.stat(ENV_PATH)
+        with open(ENV_PATH, "r", encoding="utf-8") as f:
+            env_lines = f.readlines()
 
-    key_prefix = f"{key}="
-    found_idx = None
-    for idx, line in enumerate(env_lines):
-        if line.startswith(key_prefix):
-            found_idx = idx
-            break
+    changed = []
+    for key, value in values.items():
+        found_idx = next(
+            (idx for idx, line in enumerate(env_lines) if line.startswith(f"{key}=")),
+            None,
+        )
+        if found_idx is not None and not force:
+            continue
 
-    if found_idx is not None and not force:
+        new_line = f"{key}={value}\n"
+        if found_idx is not None and env_lines[found_idx] == new_line:
+            continue
+        if found_idx is None:
+            if env_lines and not env_lines[-1].endswith("\n"):
+                env_lines[-1] += "\n"
+            env_lines.append(new_line)
+        else:
+            env_lines[found_idx] = new_line
+        changed.append(key)
+
+    if not changed:
         return False
 
-    new_line = f"{key}={value}\n"
-    if found_idx is not None and env_lines[found_idx] == new_line:
-        return False
-    if found_idx is None:
-        env_lines.append(new_line)
-    else:
-        env_lines[found_idx] = new_line
-
+    tmp_path = None
     try:
-        with open(ENV_PATH, "w", encoding="utf-8") as f:
-            f.writelines(env_lines)
-        print(f"💾 Updated {ENV_PATH} with {key}={value}")
-        return True
-    except Exception as e:
-        print(f"⚠️ Could not write {ENV_PATH}: {e}")
-        return False
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=os.path.dirname(os.path.abspath(ENV_PATH)),
+            prefix=".env-", delete=False,
+        ) as tmp:
+            tmp_path = tmp.name
+            if original_stat is not None:
+                current_stat = os.fstat(tmp.fileno())
+                if (current_stat.st_uid, current_stat.st_gid) != (original_stat.st_uid, original_stat.st_gid):
+                    os.fchown(tmp.fileno(), original_stat.st_uid, original_stat.st_gid)
+                os.fchmod(tmp.fileno(), stat.S_IMODE(original_stat.st_mode))
+            tmp.writelines(env_lines)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+        os.replace(tmp_path, ENV_PATH)
+    finally:
+        if tmp_path is not None and os.path.exists(tmp_path):
+            os.unlink(tmp_path)
+    print(f"💾 Updated {ENV_PATH}: {', '.join(changed)}")
+    return True
+
+
+def _update_env_key(key: str, value: str, *, force: bool = False):
+    return _update_env_keys({key: value}, force=force)
 
 
 def read_date_raw(master, addr):
@@ -287,6 +330,10 @@ def main():
 
     try:
         time.sleep(0.5)
+
+        features = read_static_features(master)
+        _update_env_keys(features, force=True)
+        print(f"✅ Static configuration: {features}")
 
         # FABNR
         fabnr_raw = read_fabnr_raw(master)

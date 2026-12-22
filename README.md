@@ -112,6 +112,10 @@ source .venv/bin/activate
 python webbridge.py
 ```
 
+The sidecar package includes `src/sidecar/.env.example` with MQTT, backend,
+and Cloudflare settings. Replace the placeholders and supply credentials in the
+local `.env` file; do not commit credentials.
+
 The standalone sidecar uses a copy of the Home Assistant card under
 `src/sidecar/www/dvi-card`, including its AW (678 x 380) and BW (705 x 380)
 diagram tiles. Keep this copy in sync with `src/dvi-card`.

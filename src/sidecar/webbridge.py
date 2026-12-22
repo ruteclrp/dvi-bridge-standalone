@@ -56,6 +56,7 @@ pump_id = f"pump-{os.getenv('FABNR')}" if os.getenv('FABNR') else "pump-unknown"
 
 states = {}
 pump_type = "AW"  # Default to AW, will be updated from state.json
+sv_installed = False
 state_lock = threading.Lock()
 commands_lock = threading.Lock()
 sumalarm_latched = False
@@ -72,7 +73,7 @@ for entity_id, cfg in ENTITY_MAP.items():
     }
 
 def load_state_loop():
-    global pump_type, sumalarm_latched
+    global pump_type, sv_installed, sumalarm_latched
     last_mtime = 0
 
     while True:
@@ -85,6 +86,8 @@ def load_state_loop():
                 # Extract pump type from payload
                 if "pump_type" in payload:
                     pump_type = payload["pump_type"]
+                if "sv_installed" in payload:
+                    sv_installed = int(payload["sv_installed"]) == 1
 
                 with state_lock:
                     for entity_id, cfg in ENTITY_MAP.items():
@@ -100,6 +103,8 @@ def load_state_loop():
                             continue
 
                         if source_key not in group:
+                            if cfg.get("clear_when_missing"):
+                                states[entity_id]["state"] = None
                             continue
 
                         value = group[source_key]
@@ -485,6 +490,12 @@ def api_ack_sumalarm():
 def api_pump_type():
     """Return the detected pump type (AW or BW)"""
     return jsonify({"pump_type": pump_type})
+
+
+@app.route("/api/sv_installed")
+def api_sv_installed():
+    """Return whether a solar valve/tank coil (SV) is installed."""
+    return jsonify({"sv_installed": sv_installed})
 
 
 @app.route("/api/device_info")

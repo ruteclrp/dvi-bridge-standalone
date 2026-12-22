@@ -122,6 +122,9 @@ rsync -a --exclude='.DS_Store' --exclude='/tests/' src/dvi-card/ src/sidecar/www
 ```
 
 The release workflow checks that the two copies match before packaging.
+When SV is installed, the AW and BW diagrams display the solar collector and
+animate it while the SV circulation pump (RE6) runs.
+The F9 temperature is published while SV is installed.
 The compressor and buffer-circulation pump are independent. AW defrost changes
 the refrigerant diagram, swaps the compressor temperature indicator positions,
 and stops the fan animation; each indicator retains its own sensor history.

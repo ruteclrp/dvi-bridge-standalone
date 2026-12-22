@@ -107,6 +107,14 @@ export function selectDiagramArtwork(states, config = {}, fallbackPumpType = "AW
 		"hot water return",
 		missing,
 	);
+	const svState = configuredOrNamedState(states, config.sv_installed, "SV installed");
+	const svInstalled =
+		svState === true ||
+		svState === 1 ||
+		(typeof svState === "string" && svState.toLowerCase() === "on");
+	const svPumpRunning = svInstalled
+		? binaryDiagramState(states, config.circ_pump_sv, "Circ. pump SV", "SV circulation", missing)
+		: false;
 	const heating = binaryDiagramState(
 		states,
 		config.cv_pump_icon,
@@ -176,12 +184,18 @@ export function selectDiagramArtwork(states, config = {}, fallbackPumpType = "AW
 
 	const typeFolder = pumpType === "BW" ? "VV" : "LV";
 	const tiles = [
-		diagramTile(typeFolder, "A1-0.gif", 0, 0, layout.a1Width, 92),
+		diagramTile(typeFolder, svInstalled
+			? (svPumpRunning ? "A1-1-1.gif" : "A1-1.gif")
+			: "A1-0.gif", 0, 0, layout.a1Width, 92),
 		diagramTile("common", "A2-0.gif", layout.a2Left, 0, 45, DIAGRAM_HEIGHT),
 		diagramTile("common", "A3-1.gif", layout.a3Left, 0, 194, 212),
 		diagramTile(typeFolder, a4, 0, 92, layout.a4Width, 288),
 		diagramTile(typeFolder, a5, layout.a5Left, 92, 174, 288),
-		diagramTile("common", buffer ? (hotWater ? "A9-vv-4.gif" : "A9-1-4.gif") : "A9-0.gif",
+		diagramTile("common", buffer
+			? (hotWater
+				? (svInstalled ? "A9-vv-4-solar.gif" : "A9-vv-4.gif")
+				: (svInstalled ? "A9-1-4-solar.gif" : "A9-1-4.gif"))
+			: (svInstalled ? "A9-0-solar.gif" : "A9-0.gif"),
 			layout.a9Left, 92, 101, 288),
 		diagramTile("common", auxiliary, layout.a3Left, 212, 80, 85),
 		diagramTile("common", heating ? "A7-1-4.gif" : "A7-1.gif", layout.a7Left, 212, 114, 168),

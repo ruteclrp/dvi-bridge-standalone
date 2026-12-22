@@ -13,6 +13,8 @@ const config = {
   defrost_icon: "binary_sensor.four_way_valve_defrost",
   liquid_injection_solenoid_valve: "binary_sensor.liquid_injection_solenoid_valve",
   circ_pump_geothermal: "binary_sensor.circ_pump_geothermal",
+  sv_installed: "binary_sensor.sv_installed",
+  circ_pump_sv: "binary_sensor.circ_pump_sv",
   aux_heating: "select.aux_heating",
 };
 
@@ -31,6 +33,8 @@ function states(overrides = {}) {
     "binary_sensor.four_way_valve_defrost": "off",
     "binary_sensor.liquid_injection_solenoid_valve": "off",
     "binary_sensor.circ_pump_geothermal": "off",
+    "binary_sensor.sv_installed": "off",
+    "binary_sensor.circ_pump_sv": "off",
     "select.aux_heating": "Off",
     ...overrides,
   };
@@ -40,6 +44,38 @@ function states(overrides = {}) {
 function names(result) {
   return result.tiles.map(item => item.path.split("/").pop());
 }
+
+test("SV installation selects the solar A9 artwork variants", () => {
+  const values = states({
+    "binary_sensor.sv_installed": "on",
+    "binary_sensor.circ_pump_warm_side": "on",
+  });
+  assert.equal(names(selectSidecarDiagram(values))[5], "A9-1-4-solar.gif");
+
+  values["binary_sensor.three_way_shunt_vv_open_close"].state = "on";
+  assert.equal(names(selectSidecarDiagram(values))[5], "A9-vv-4-solar.gif");
+
+  values["binary_sensor.circ_pump_warm_side"].state = "off";
+  assert.equal(names(selectSidecarDiagram(values))[5], "A9-0-solar.gif");
+});
+
+test("solar collector follows the SV pump on AW and BW only when SV is installed", () => {
+  for (const pumpType of ["AW", "BW"]) {
+    const values = states({ "binary_sensor.circ_pump_sv": "on" });
+    values["sensor.pump_type"].state = pumpType;
+    assert.equal(names(selectSidecarDiagram(values))[0], "A1-0.gif");
+    values["binary_sensor.sv_installed"].state = "on";
+    const running = selectSidecarDiagram(values);
+    assert.equal(names(running)[0], "A1-1-1.gif");
+    assert.equal(running.tiles[0].path, `diagram/${pumpType === "BW" ? "VV" : "LV"}/A1-1-1.gif`);
+    values["binary_sensor.circ_pump_sv"].state = "off";
+    assert.equal(names(selectSidecarDiagram(values))[0], "A1-1.gif");
+    values["binary_sensor.circ_pump_sv"].state = "unavailable";
+    const unknown = selectSidecarDiagram(values);
+    assert.equal(names(unknown)[0], "A1-1.gif");
+    assert.ok(unknown.missing.includes("SV circulation"));
+  }
+});
 
 test("AW compressor, buffer circulation and defrost are independent", () => {
   const values = states({ "binary_sensor.circ_pump_warm_side": "on" });
@@ -175,6 +211,10 @@ test("all selected artwork variants exist with their expected tile dimensions", 
     { "sensor.pump_type": "BW" },
     { "sensor.pump_type": "BW", "binary_sensor.circ_pump_geothermal": "on",
       "binary_sensor.soft_starter_compressor": "on" },
+    { "sensor.pump_type": "BW", "binary_sensor.sv_installed": "on" },
+    { "sensor.pump_type": "BW", "binary_sensor.sv_installed": "on", "binary_sensor.circ_pump_sv": "on" },
+    { "sensor.pump_type": "BW", "binary_sensor.sv_installed": "on",
+      "binary_sensor.circ_pump_warm_side": "on", "binary_sensor.three_way_shunt_vv_open_close": "on" },
   ];
   for (const scenario of scenarios) {
     for (const item of selectSidecarDiagram(states(scenario)).tiles) {

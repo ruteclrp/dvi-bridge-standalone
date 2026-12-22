@@ -341,6 +341,7 @@ def publish_discovery_binary_template(
     json_attributes_topic=None,
     json_attributes_template=None,
     device_class=None,
+    entity_category=None,
 ):
     config_topic = f"homeassistant/binary_sensor/{unique_id}/config"
     payload = {
@@ -352,6 +353,8 @@ def publish_discovery_binary_template(
     }
     if device_class:
         payload["device_class"] = device_class
+    if entity_category:
+        payload["entity_category"] = entity_category
     if json_attributes_topic:
         payload["json_attributes_topic"] = json_attributes_topic
     if json_attributes_template:
@@ -393,7 +396,7 @@ def publish_discovery_select(name, unique_id, command_topic, state_template, opt
     msg = json.dumps(payload)
     mqtt_client.publish(config_topic, msg, retain=True)
 
-# Coil mapping (coil 13 omitted)
+# Coil mapping
 # Base coil names for AW (Air-to-Water) type - all coils valid
 coil_names_aw = {
     0: "Soft starter Compressor",
@@ -407,6 +410,7 @@ coil_names_aw = {
     10: "3-way shunt CV open",
     11: "3-way shunt CV close",
     12: "Circ. pump CV",
+    13: "Circ. pump SV",
     14: "Sum alarm failure"
 }
 
@@ -423,6 +427,7 @@ coil_names_bw = {
     10: "3-way shunt CV open",
     11: "3-way shunt CV close",
     12: "Circ. pump CV",
+    13: "Circ. pump SV",
     # 14: not used for BW
 }
 
@@ -476,6 +481,18 @@ def filter_fc04_by_type(pump_type: Optional[str]) -> dict:
         return fc04_labels_bw
     else:
         return fc04_labels_aw
+
+def update_fc04_readings(raw_readings, pump_type, sv_installed, inputs):
+    active_fc04 = filter_fc04_by_type(pump_type)
+    for key, raw in raw_readings.items():
+        if key in omit_fc04 or key not in active_fc04:
+            continue
+        inputs[active_fc04[key]] = round(raw * 0.1, 1)
+
+    if sv_installed == 1 and "sensor_9" in raw_readings:
+        inputs["SV F9"] = round(raw_readings["sensor_9"] * 0.1, 1)
+    else:
+        inputs.pop("SV F9", None)
 
 # Modbus-safe wrappers
 def read_coils():
@@ -917,7 +934,8 @@ fc06_registers = {
     0xD0: "curve_temp",
     0x1A: "central_heating_config",
     0x1B: "cv_max",
-    0x1C: "cv_min"
+    0x1C: "cv_min",
+    0x29: "sv_installed"
 #    0x8D: "outdoor_cal"
 }
 
@@ -989,6 +1007,15 @@ def publish_all_discovery() -> None:
             state_class="measurement"
         )
 
+    publish_discovery_sensor(
+        name="SV F9",
+        unique_id="dvi_fc04_sensor_9",
+        value_template="{{ value_json.input_registers.get('SV F9', 'unknown') }}",
+        unit="°C",
+        device_class="temperature",
+        state_class="measurement"
+    )
+
     # Special FC04 cases
     publish_discovery_sensor(
         name="em23_power",
@@ -1049,7 +1076,16 @@ def publish_all_discovery() -> None:
     # FC06 discovery
     for reg, label in fc06_registers.items():
         try:
-            if label in mode_options:
+            if label == "sv_installed":
+                publish_discovery_binary_template(
+                    name="SV installed",
+                    unique_id="dvi_fc06_sv_installed",
+                    value_template="{{ 'ON' if value_json.write_registers['sv_installed'] == 1 else 'OFF' }}",
+                    entity_category="diagnostic",
+                )
+                print("🟢 Published binary sensor discovery: sv_installed")
+
+            elif label in mode_options:
                 cmd_topic = {
                     "cv_mode": "dvi/command/cvstate",
                     "cv_night": "dvi/command/cvnight",
@@ -1404,15 +1440,7 @@ while True:
             if val is not None:
                 fc04_raw[f"sensor_{reg}"] = val
 
-        # Filter FC04 sensors based on pump type
-        active_fc04 = filter_fc04_by_type(PUMP_TYPE)
-        for key, raw in fc04_raw.items():
-            if key in omit_fc04:
-                continue
-            if key not in active_fc04:
-                continue  # Skip sensors not applicable to this pump type
-            label = active_fc04[key]
-            last_inputs[label] = round(raw * 0.1, 1)
+        update_fc04_readings(fc04_raw, PUMP_TYPE, last_writes.get("sv_installed"), last_inputs)
 
         # EM23 power (FC04) - 32-bit value from MSW (0x23) and LSW (0x24)
         msw = read_input(0x23)
@@ -1448,7 +1476,8 @@ while True:
             0xD0: "curve_temp",
             0x1A: "central_heating_config",
             0x1B: "cv_max",
-            0x1C: "cv_min"
+            0x1C: "cv_min",
+            0x29: "sv_installed"
 #            0x8D: "outdoor_cal"
         }
 
@@ -1470,6 +1499,8 @@ while True:
                     last_writes[label] = round(val * mult, decimals)
                 else:
                     last_writes[label] = val
+                if label == "sv_installed" and val != 1:
+                    last_inputs.pop("SV F9", None)
 
         # Use numeric config value to decide curve_set registers
         config_val = last_writes.get("central_heating_config")
@@ -1542,6 +1573,7 @@ while True:
         "input_registers": dict(sorted(last_inputs.items())),
         "write_registers": dict(sorted(last_writes.items()))
     }
+    full_payload["sv_installed"] = int(last_writes.get("sv_installed", 0))
     full_payload["open_request"] = _build_open_request_payload()
     # Eksponér pumpid, pump_type, SW-versioner + install/service date i measurement payload
     if PUMP_TYPE:

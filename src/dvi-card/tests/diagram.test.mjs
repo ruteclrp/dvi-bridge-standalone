@@ -13,6 +13,8 @@ const config = {
 	defrost_icon: "binary_sensor.four_way_valve_defrost",
 	liquid_injection_solenoid_valve: "binary_sensor.liquid_injection_solenoid_valve",
 	circ_pump_geothermal: "binary_sensor.circ_pump_geothermal",
+	sv_installed: "binary_sensor.sv_installed",
+	circ_pump_sv: "binary_sensor.circ_pump_sv",
 };
 
 function states(overrides = {}) {
@@ -27,6 +29,8 @@ function states(overrides = {}) {
 		"binary_sensor.four_way_valve_defrost": "off",
 		"binary_sensor.liquid_injection_solenoid_valve": "off",
 		"binary_sensor.circ_pump_geothermal": "off",
+		"binary_sensor.sv_installed": "off",
+		"binary_sensor.circ_pump_sv": "off",
 		...overrides,
 	};
 	return Object.fromEntries(
@@ -54,6 +58,38 @@ test("AW artwork shows injection during normal compressor operation, but not dur
 	selected = tileNames(selectDiagramArtwork(values, config));
 	assert.equal(selected[3], "A4-5-defrost-4.gif");
 	assert.equal(selected[4], "A5-2-defrost-4.gif");
+});
+
+test("SV installation selects the solar A9 artwork variants", () => {
+	const values = states({
+		"binary_sensor.sv_installed": "on",
+		"binary_sensor.circ_pump_warm_side": "on",
+	});
+	assert.equal(tileNames(selectDiagramArtwork(values, config))[5], "A9-1-4-solar.gif");
+
+	values["binary_sensor.three_way_shunt_vv_open_close"].state = "on";
+	assert.equal(tileNames(selectDiagramArtwork(values, config))[5], "A9-vv-4-solar.gif");
+
+	values["binary_sensor.circ_pump_warm_side"].state = "off";
+	assert.equal(tileNames(selectDiagramArtwork(values, config))[5], "A9-0-solar.gif");
+});
+
+test("solar collector follows the SV pump on AW and BW only when SV is installed", () => {
+	for (const pumpType of ["AW", "BW"]) {
+		const values = states({ "binary_sensor.circ_pump_sv": "on" });
+		values["sensor.pump_type"].state = pumpType;
+		assert.equal(tileNames(selectDiagramArtwork(values, config))[0], "A1-0.gif");
+		values["binary_sensor.sv_installed"].state = "on";
+		const result = selectDiagramArtwork(values, config);
+		assert.equal(tileNames(result)[0], "A1-1-1.gif");
+		assert.equal(result.tiles[0].path, `diagram/${pumpType === "BW" ? "VV" : "LV"}/A1-1-1.gif`);
+		values["binary_sensor.circ_pump_sv"].state = "off";
+		assert.equal(tileNames(selectDiagramArtwork(values, config))[0], "A1-1.gif");
+		values["binary_sensor.circ_pump_sv"].state = "unavailable";
+		const unknown = selectDiagramArtwork(values, config);
+		assert.equal(tileNames(unknown)[0], "A1-1.gif");
+		assert.ok(unknown.missing.includes("SV circulation"));
+	}
 });
 
 test("BW artwork uses geothermal circulation without AW-only status requirements", () => {

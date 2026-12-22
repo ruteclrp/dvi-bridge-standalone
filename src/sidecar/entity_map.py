@@ -54,6 +54,16 @@ ENTITY_MAP = {
       "friendly_name": "Udendørs Temperatur"
     }
   },
+  "sensor.sv_f9_temp": {
+    "source": ("input_registers", "SV F9"),
+    "domain": "sensor",
+    "clear_when_missing": True,
+    "attributes": {
+      "unit_of_measurement": "°C",
+      "device_class": "temperature",
+      "friendly_name": "SV F9"
+    }
+  },
   "sensor.compressor_hp": {
     "source": ("input_registers", "Compressor HP"),
     "domain": "sensor",
@@ -206,12 +216,28 @@ ENTITY_MAP = {
       "friendly_name": "CV Cirkulationspumpe"
     }
   },
+  "binary_sensor.circ_pump_sv": {
+    "source": ("coils", "Circ. pump SV"),
+    "domain": "binary_sensor",
+    "attributes": {
+      "device_class": "running",
+      "friendly_name": "Cirkulationspumpe SV"
+    }
+  },
   "binary_sensor.sum_alarm_failure": {
     "source": ("coils", "Sum alarm failure"),
     "domain": "binary_sensor",
     "attributes": {
       "device_class": "problem",
       "friendly_name": "System Alarm"
+    }
+  },
+  "binary_sensor.sv_installed": {
+    "source": ("write_registers", "sv_installed"),
+    "domain": "binary_sensor",
+    "attributes": {
+      "device_class": "plug",
+      "friendly_name": "SV installed"
     }
   },
   # FC06 selects

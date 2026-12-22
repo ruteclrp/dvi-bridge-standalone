@@ -15,12 +15,13 @@ import sys
 import time
 
 import serial
+from dotenv import load_dotenv
 from modbus_tk import modbus_rtu
 
 # ---- Konfiguration ---------------------------------------------------------
 
-# TTY til DVI'en - juster hvis nødvendigt
-MODBUS_PORT = "/dev/ttyACM0"  # samme som ModbusPort i settings.py
+load_dotenv()
+MODBUS_PORT = os.getenv("SERIAL_PORT", "").strip() or "/dev/ttyACM0"
 SLAVE_ADDR = 16
 FUNCTION_CODE = 6
 FABNR_ADDR = 153  # register 153

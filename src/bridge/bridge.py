@@ -22,17 +22,21 @@ from typing import Optional
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from history_store import HistoryStore
 
-# Find STM32 Virtual COM Port automatically
-devices = glob.glob("/dev/serial/by-id/*STM32*")
+load_dotenv()  # Load serial configuration before attempting auto-detection.
 
-if not devices:
-    print("❌ STM32 Virtual COM Port not found! Check USB cable and that the heatpump interface is connected.")
-    raise RuntimeError("STM32 Virtual COM Port not found!")
+serial_port = os.getenv("SERIAL_PORT", "").strip()
+if serial_port:
+    print(f"ℹ️ Using configured serial port: {serial_port}")
 else:
-    serial_port = devices[0]
-    print(f"✅ Connected to STM32 Virtual COM Port: {serial_port}")
+    devices = glob.glob("/dev/serial/by-id/*STM32*")
+    if not devices:
+        message = "STM32 Virtual COM Port not found! Set SERIAL_PORT in .env or check the USB connection."
+        print(f"❌ {message}")
+        raise RuntimeError(message)
+    else:
+        serial_port = devices[0]
+        print(f"✅ Connected to STM32 Virtual COM Port: {serial_port}")
 
-load_dotenv()  # this will read .env in the current directory
 warnings.filterwarnings("ignore", category=DeprecationWarning)
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))

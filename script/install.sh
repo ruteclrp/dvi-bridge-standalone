@@ -87,6 +87,9 @@ MQTT_PORT=1883
 MQTT_USER=
 MQTT_PASS=
 
+# Optional serial device override; empty keeps STM32 auto-detection.
+SERIAL_PORT=
+
 # Static values (auto-populated by read_static_values_modbustk.py)
 # FABNR=
 # SWBOT=

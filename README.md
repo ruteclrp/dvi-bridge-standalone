@@ -43,9 +43,9 @@ pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
-### 4. Configure MQTT environment if you run against a Home Assistant device
+### 4. Configure the bridge environment
 
-Copy the example environment file and edit it with your broker settings:
+Copy the example environment file and edit it with your broker and device settings:
 
 ```bash
 cp .env.example .env
@@ -67,6 +67,24 @@ Example `.env`:
   HEATPUMP_MODEL=LV
 
 Leave `MQTT_USER` / `MQTT_PASS` empty if your broker does not require authentication.
+
+#### Serial device override (including OpenWrt)
+
+By default, the bridge auto-detects the STM32 device under
+`/dev/serial/by-id/*STM32*`. If that directory is unavailable, as on some OpenWrt
+installations, set the actual DVI serial device in `.env`, for example:
+
+```dotenv
+SERIAL_PORT=/dev/ttyACM0
+```
+
+The override applies to both the bridge and its startup static-value reader.
+An exported `SERIAL_PORT` environment variable takes precedence over `.env`.
+Unset or blank values preserve the existing defaults: STM32 auto-detection for
+the bridge and `/dev/ttyACM0` for the standalone static-value reader.
+A configured device that cannot be opened reports an error; the bridge does not
+silently fall back to another port. Ensure the service user has permission to
+access the selected device, then restart the bridge after changing the setting.
 
 ### 5. Test the bridge manually
 

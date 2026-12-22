@@ -12,9 +12,15 @@ import glob
 import subprocess
 import socket  # <-- nødvendig til _get_default_gateway_linux
 import tempfile
+import atexit
+import logging
+import signal
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from history_store import HistoryStore
 
 # Find STM32 Virtual COM Port automatically
 devices = glob.glob("/dev/serial/by-id/*STM32*")
@@ -33,10 +39,6 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_VALUES_SCRIPT = os.path.join(SCRIPT_DIR, "read_static_values_modbustk.py")
 
 # History tracking
-HISTORY_FILE = os.path.join(SCRIPT_DIR, "sensor_history.json")
-HISTORY_MAX_AGE = 30 * 86400  # 30 days in seconds
-HISTORY_HIGH_RES_AGE = 48 * 3600  # Keep full 15-second samples for 48 hours
-HISTORY_DOWNSAMPLED_INTERVAL = 60  # Older data is compacted to 60-second buckets
 HISTORY_SAMPLE_INTERVAL = 15  # Sample every 15 seconds
 USAGE_DAILY_FILE = os.path.join(SCRIPT_DIR, "meter_usage_daily.json")
 USAGE_DAILY_RETENTION_DAYS = 400
@@ -673,67 +675,12 @@ def on_message(client, userdata, msg):
 
 COMMANDS_FILE = os.path.join(SCRIPT_DIR, "commands.json")
 
-def load_history():
-    """Load existing history or return empty dict"""
-    if os.path.exists(HISTORY_FILE):
-        try:
-            with open(HISTORY_FILE, "r") as f:
-                return json.load(f)
-        except:
-            pass
-    return {}
-
-def _compact_sensor_history(points, cutoff_time, high_res_cutoff):
-    filtered_points = []
-    compacted_buckets = {}
-
-    for point in sorted(points, key=lambda item: item.get("timestamp", 0)):
-        timestamp = point.get("timestamp")
-        if timestamp is None or timestamp <= cutoff_time:
-            continue
-
-        if timestamp > high_res_cutoff:
-            filtered_points.append(point)
-            continue
-
-        bucket = int(timestamp // HISTORY_DOWNSAMPLED_INTERVAL)
-        compacted_buckets[bucket] = point
-
-    older_points = [compacted_buckets[key] for key in sorted(compacted_buckets.keys())]
-    return older_points + filtered_points
-
-
-def prune_old_data(history, cutoff_time, high_res_cutoff):
-    """Remove expired points and compact older retained history to 60-second buckets."""
-    for sensor in history:
-        history[sensor] = _compact_sensor_history(history[sensor], cutoff_time, high_res_cutoff)
-    return history
-
 def save_history_sample(sensors_dict):
-    """Append current sensor readings to history file (all temperature sensors)"""
-    history = load_history()
-    current_time = time.time()
-    cutoff_time = current_time - HISTORY_MAX_AGE
-    high_res_cutoff = current_time - HISTORY_HIGH_RES_AGE
-    
-    # Add new samples (only VV temp for now)
-    for sensor_name, value in sensors_dict.items():
-        if sensor_name not in history:
-            history[sensor_name] = []
-        history[sensor_name].append({
-            "timestamp": current_time,
-            "value": value
-        })
-    
-    # Prune old data
-    history = prune_old_data(history, cutoff_time, high_res_cutoff)
-    
-    # Atomic write
-    history_dir = os.path.dirname(os.path.abspath(HISTORY_FILE))
-    with tempfile.NamedTemporaryFile(mode="w", dir=history_dir, delete=False) as tmp:
-        json.dump(history, tmp)
-        tmp_path = tmp.name
-    os.replace(tmp_path, HISTORY_FILE)
+    """Queue sensor readings without disk I/O in the polling loop."""
+    try:
+        history_store.sample(sensors_dict)
+    except BufferError:
+        logging.exception("Sensor history sample dropped because persistence is falling behind")
 
 def _safe_float(value):
     try:
@@ -1420,7 +1367,18 @@ mqtt_client.loop_start()
 # Skriv IP/gateway/DNS og netstatus til DVI via STM32 bridge ved opstart
 _push_network_config_to_modbus()
 
-while True:
+history_directory = Path(os.getenv("DVI_HISTORY_DIR", str(Path(STATE_PATH).resolve().parent)))
+history_store = HistoryStore(
+    history_directory,
+    legacy_file=Path(SCRIPT_DIR) / "sensor_history.json",
+)
+history_store.start()
+atexit.register(history_store.close)
+shutdown_requested = threading.Event()
+signal.signal(signal.SIGTERM, lambda _signum, _frame: shutdown_requested.set())
+signal.signal(signal.SIGINT, lambda _signum, _frame: shutdown_requested.set())
+
+while not shutdown_requested.is_set():
     now = time.time()
 
     # Process file-based commands (standalone mode)
@@ -1507,24 +1465,18 @@ while True:
         if isinstance(config_val, int):
             curve_maps = {
                 0: {
-                    "write": {"12": 0x12F, "-12": 0x130},
                     "read": {"12": 0x2F, "-12": 0x30},
                 },
                 1: {
-                    "write": {"12": 0x131, "-12": 0x132},
                     "read": {"12": 0x31, "-12": 0x32},
                 },
                 2: {
-                    "write": {"12": 0x133, "-12": 0x134},
                     "read": {"12": 0x33, "-12": 0x34},
                 },
             }
             curve_cfg = curve_maps.get(config_val)
             if curve_cfg:
-                for key, reg in curve_cfg["write"].items():
-                    val = read_via_fc06(reg)
-                    if val is not None:
-                        last_writes[f"curve_set_{key}_write"] = val
+                # FC06 on write addresses can change the curve; poll readback addresses only.
                 for key, reg in curve_cfg["read"].items():
                     val = read_via_fc06(reg)
                     if val is not None:
@@ -1603,4 +1555,6 @@ while True:
         write_state_atomic(full_payload)
         last_published = full_payload
 
-    time.sleep(1)
+    shutdown_requested.wait(1)
+
+history_store.close()

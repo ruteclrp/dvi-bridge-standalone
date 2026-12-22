@@ -5,6 +5,7 @@ import threading
 import time
 import tempfile
 import subprocess
+import sys
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from dotenv import load_dotenv
@@ -12,6 +13,9 @@ from dotenv import load_dotenv
 from flask import Flask, jsonify, request
 
 from entity_map import ENTITY_MAP
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from history_store import read_history
 
 # -----------------------------------------------------------------------------
 # Configuration
@@ -33,6 +37,7 @@ HTTP_HOST = "0.0.0.0"
 HTTP_PORT = 5000
 
 STATE_PATH = "./../state.json"
+HISTORY_DIRECTORY = Path(os.getenv("DVI_HISTORY_DIR", str(Path(STATE_PATH).resolve().parent)))
 COMMANDS_PATH = "./../commands.json"
 USAGE_DAILY_PATH = "./../meter_usage_daily.json"
 STATE_POLL_INTERVAL = 1.0  # seconds
@@ -538,7 +543,7 @@ def api_device_info():
 def api_history(sensor_name):
     """Serve history for a specific sensor filtered to a selected local date."""
     try:
-        # Map entity keys to friendly names used in sensor_history.json
+        # Map entity keys to friendly names stored by the bridge.
         entity_to_friendly = {
             "storage_tank_vv": "Storage tank VV",
             "storage_tank_cv": "Storage tank CV",
@@ -574,27 +579,21 @@ def api_history(sensor_name):
                 "max_date": today.isoformat(),
             }), 400
         
-        history_path = "./../sensor_history.json"
-        if not os.path.exists(history_path):
-            return jsonify({"error": "No history data"}), 404
-        
-        with open(history_path, "r") as f:
-            history = json.load(f)
-        
-        if lookup_name not in history:
-            return jsonify({"error": f"Sensor {lookup_name} not found", "available": list(history.keys())}), 404
-
-        selected_data = [
-            point for point in history[lookup_name]
-            if datetime.fromtimestamp(point.get("timestamp", 0)).date() == requested_date
-        ]
-
         start_dt = datetime.combine(requested_date, datetime.min.time())
         if requested_date == today:
             end_ts = time.time()
         else:
             end_ts = (start_dt + timedelta(days=1)).timestamp()
-        
+
+        history = read_history(HISTORY_DIRECTORY, lookup_name, start_dt.timestamp(), end_ts)
+        if history is None:
+            return jsonify({"error": "No history data"}), 404
+        if lookup_name not in history["available"]:
+            return jsonify({
+                "error": f"Sensor {lookup_name} not found",
+                "available": history["available"],
+            }), 404
+
         return jsonify({
             "sensor": sensor_name,
             "date": requested_date.isoformat(),
@@ -602,9 +601,10 @@ def api_history(sensor_name):
                 "start_timestamp": start_dt.timestamp(),
                 "end_timestamp": end_ts,
             },
-            "data": selected_data,
+            "data": history["data"],
         })
     except Exception as e:
+        logging.exception("Failed to serve sensor history")
         return jsonify({"error": str(e)}), 500
 
 

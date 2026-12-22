@@ -78,6 +78,17 @@ elif [ -f "$RELEASE_DIR/sidecar/requirements.txt" ]; then
   pip install -r "$RELEASE_DIR/sidecar/requirements.txt" -q
 fi
 
+echo "== Preparing persistent sensor history =="
+if ! grep -Eq '^[[:space:]]*(export[[:space:]]+)?DVI_HISTORY_DIR[[:space:]]*=' "$BASE/.env"; then
+  printf '\nDVI_HISTORY_DIR=%s/history\n' "$BASE" >> "$BASE/.env"
+fi
+
+# Stop before switching releases so pending SQLite samples are committed.
+sudo systemctl stop bridge.service
+if [ -f "$BASE/current/sensor_history.json" ] && [ ! -f "$RELEASE_DIR/sensor_history.json" ]; then
+  sudo cp -p "$BASE/current/sensor_history.json" "$RELEASE_DIR/sensor_history.json"
+fi
+
 echo "== Updating current symlink =="
 ln -sfn "$RELEASE_DIR" "$BASE/current"
 

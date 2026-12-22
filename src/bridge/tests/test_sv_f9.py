@@ -25,6 +25,44 @@ def load_definitions(path, names, namespace):
     return namespace
 
 
+class HeatCurvePollingTests(unittest.TestCase):
+    def test_poll_reads_only_readback_addresses_and_preserves_payload_keys(self):
+        path = ROOT / "bridge/bridge.py"
+        tree = ast.parse(path.read_text())
+        polling = next(
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.If)
+            and ast.unparse(node.test) == "isinstance(config_val, int)"
+        )
+        code = compile(ast.Module(body=[polling], type_ignores=[]), str(path), "exec")
+        for config, registers in (
+            (0, (0x2F, 0x30)),
+            (1, (0x31, 0x32)),
+            (2, (0x33, 0x34)),
+        ):
+            with self.subTest(config=config):
+                reads = []
+                values = dict(zip(registers, (25, 45)))
+
+                def read(register):
+                    reads.append(register)
+                    return values.get(register)
+
+                ns = {
+                    "config_val": config,
+                    "last_writes": {},
+                    "read_via_fc06": read,
+                }
+                exec(code, ns)
+                self.assertEqual(reads, list(registers))
+                self.assertEqual(ns["last_writes"], {
+                    "curve_set_12_read": 25,
+                    "curve_set_12": 25,
+                    "curve_set_-12_read": 45,
+                    "curve_set_-12": 45,
+                })
+
+
 class SVF9Tests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

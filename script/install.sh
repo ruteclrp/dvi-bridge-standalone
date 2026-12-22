@@ -102,6 +102,10 @@ EOF
   echo "Created $BASE/.env - Edit MQTT settings as needed"
 fi
 
+if ! grep -Eq '^[[:space:]]*(export[[:space:]]+)?DVI_HISTORY_DIR[[:space:]]*=' "$BASE/.env"; then
+  printf '\nDVI_HISTORY_DIR=%s/history\n' "$BASE" >> "$BASE/.env"
+fi
+
 echo "== Updating current symlink =="
 ln -sfn "$RELEASE_DIR" "$BASE/current"
 

@@ -152,6 +152,50 @@ sidecar package or transfer the changed static files into the existing sidecar
 `www` directory, preserving their paths and any locally installed optional
 modules. This source change does not deploy anything to the Pi.
 
+### Sensor history and SD-card writes
+
+The bridge samples history every 15 seconds, but buffers samples in RAM and
+commits them to `sensor_history.sqlite3` every five minutes in a background
+worker. It no longer rewrites the complete JSON history on every sample.
+SQLite uses WAL journaling with durable commits and periodic checkpoints.
+The bounded buffer holds at most 4096 sensor points; storage failures are logged
+and retried, and overflow is reported explicitly rather than blocking polling.
+
+The sidecar includes buffered samples through a local Unix socket, so charts
+do not wait for the next disk commit. If the bridge is stopped, charts show only
+committed data and the sidecar logs a warning. The history API format is unchanged.
+Update both bridge and sidecar together; release packages include the shared
+`history_store.py` module.
+
+History keeps full resolution for 48 hours, then the latest point in each
+minute bucket for 30 days. Hourly maintenance processes older history in small
+transactions; compaction can lag by about an hour. Freed database pages are
+reused instead of routinely vacuuming/rebuilding the file.
+
+By default, the database and socket live beside the shared `state.json`.
+The installation/update scripts set a stable history directory in the shared
+`.env`, outside versioned releases. For manual installations, set an absolute,
+**non-versioned** directory in the environment of **both** services, for example:
+
+```dotenv
+DVI_HISTORY_DIR=/home/dviha/dvi-bridge/history
+```
+
+Run both services as the same user, with write access to this directory.
+On the first start, existing `sensor_history.json` beside the bridge script is
+imported once, retaining unexpired data and leaving the JSON unchanged as a
+recovery copy. Migration runs before polling starts and temporarily loads the
+legacy JSON into memory. Invalid history fails startup rather than silently
+discarding it. Migration completion is recorded transactionally in SQLite.
+The update script stops the bridge before switching releases and carries the
+legacy JSON forward for import. When upgrading manually into a new release
+directory, copy the old JSON beside the new bridge script **before its first start**.
+
+Normal stops/restarts (SIGTERM or Ctrl+C) flush pending samples. A power cut or
+forced kill can lose approximately five minutes of recent history during normal operation
+(longer if storage is failing). Back up a stopped database, or use SQLite's backup
+API while running; do not copy just the main database file while WAL is active.
+
 
 ### 7. Install the systemd service (auto‑start on boot)
 
@@ -241,6 +285,11 @@ On startup the bridge sends Home Assistant MQTT discovery messages for:
 - Temperature sensors
 - Binary sensors (coils)
 - `number`/`select` entities for writable FC06 registers (modes, setpoints, etc.)
+
+Heat-curve polling uses only the readback addresses (`0x2F`-`0x34`, selected
+by the central-heating configuration). The corresponding write addresses
+(`0x12F`-`0x134`) are used only for explicit heat-curve change commands, never
+for polling.
 
 As long as MQTT discovery is enabled in Home Assistant, all entities will appear automatically and are ready to be used by the custom Lovelace card.
 

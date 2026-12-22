@@ -111,6 +111,7 @@ jobs:
 
           # Core bridge files only
           cp src/bridge/bridge.py release/bridge-basic/
+          cp src/history_store.py release/bridge-basic/
           cp src/bridge/read_static_values_modbustk.py release/bridge-basic/
           cp src/bridge/requirements.txt release/bridge-basic/
 
@@ -155,6 +156,7 @@ jobs:
 
           # Copy sidecar Python files
           cp src/sidecar/webbridge.py release/sidecar-package/sidecar/
+          cp src/history_store.py release/sidecar-package/
           cp src/sidecar/entity_map.py release/sidecar-package/sidecar/
           cp src/sidecar/registration.py release/sidecar-package/sidecar/
           cp src/sidecar/device_channel.py release/sidecar-package/sidecar/
@@ -210,6 +212,7 @@ jobs:
 
           # Core bridge files
           cp src/bridge/bridge.py release/complete-runtime/
+          cp src/history_store.py release/complete-runtime/
           cp src/bridge/read_static_values_modbustk.py release/complete-runtime/
 
           # Sidecar files

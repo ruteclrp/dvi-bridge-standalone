@@ -118,7 +118,7 @@ diagram tiles. Keep this copy in sync with `src/dvi-card`.
 After changing the card, update the copy with:
 
 ```sh
-rsync -a --exclude='.DS_Store' --exclude='/tests/' src/dvi-card/ src/sidecar/www/dvi-card/
+rsync -a --delete --exclude='.DS_Store' --exclude='/tests/' src/dvi-card/ src/sidecar/www/dvi-card/
 ```
 
 The release workflow checks that the two copies match before packaging.

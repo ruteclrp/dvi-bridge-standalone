@@ -103,153 +103,14 @@ jobs:
           git checkout ${GITHUB_REF#refs/tags/}
 
       # -----------------------------
-      # 4. Build Bridge Basic Package (RPi)
-      # -----------------------------
-      - name: Build Bridge Basic Package
-        run: |
-          mkdir -p release/bridge-basic
-
-          # Core bridge files only
-          cp src/bridge/bridge.py release/bridge-basic/
-          cp src/history_store.py release/bridge-basic/
-          cp src/bridge/read_static_values_modbustk.py release/bridge-basic/
-          cp src/bridge/requirements.txt release/bridge-basic/
-
-          # systemd service file for bridge only
-          mkdir -p release/bridge-basic/systemd
-          cp src/systemd/bridge.service.example release/bridge-basic/systemd/
-
-          # Version file
-          echo "${{ steps.version.outputs.version }}" > release/bridge-basic/VERSION
-
-          # README for bridge installation
-          cat > release/bridge-basic/README.md << 'EOF'
-          # DVI Bridge Basic Package
-          
-          This package contains the core MQTT bridge for DVI heat pumps.
-          
-          ## Installation
-          1. Extract to /home/dviha/dvi-bridge/
-          2. Create virtual environment and install requirements
-          3. Configure .env file with MQTT settings
-          4. Set up systemd service
-          
-          See main repository for detailed instructions.
-          EOF
-
-          # Package it
-          tar czf release/dvi-bridge-basic-${{ steps.version.outputs.version }}.rpi.tar.gz -C release bridge-basic
-
-          echo "== Bridge Basic package =="
-          find release/bridge-basic -type f -print
-
-      # -----------------------------
-      # 5. Build Sidecar Package (RPi)
+      # 4. Build Raspberry Pi packages
       # -----------------------------
       - name: Verify sidecar card copy
         run: |
           diff -qr --exclude=.DS_Store --exclude=tests src/dvi-card src/sidecar/www/dvi-card
 
-      - name: Build Sidecar Package
-        run: |
-          mkdir -p release/sidecar-package/sidecar/www
-
-          # Copy sidecar Python files
-          cp src/sidecar/webbridge.py release/sidecar-package/sidecar/
-          cp src/history_store.py release/sidecar-package/
-          cp src/sidecar/entity_map.py release/sidecar-package/sidecar/
-          cp src/sidecar/registration.py release/sidecar-package/sidecar/
-          cp src/sidecar/device_channel.py release/sidecar-package/sidecar/
-          cp src/sidecar/heartbeat.py release/sidecar-package/sidecar/
-          cp src/sidecar/tunnel_watchdog.py release/sidecar-package/sidecar/
-          cp src/sidecar/wait_for_tunnels.py release/sidecar-package/sidecar/
-          cp src/sidecar/.env.example release/sidecar-package/sidecar/
-
-          cat > release/sidecar-package/sidecar/requirements.txt << 'EOF'
-          flask
-          python-dotenv
-          requests
-          websocket-client
-          EOF
-
-          # Copy sidecar www content, including its shared card copy
-          cp -r src/sidecar/www/* release/sidecar-package/sidecar/www/
-
-          # systemd files for sidecar, registration, and tunnel support
-          cp -r src/systemd release/sidecar-package/
-
-          # Version file
-          echo "${{ steps.version.outputs.version }}" > release/sidecar-package/VERSION
-
-          # README for sidecar installation
-          cat > release/sidecar-package/README.md << 'EOF'
-          # DVI Sidecar Web Interface Package
-          
-          This package contains the standalone web interface for DVI heat pumps.
-          Requires the bridge basic package to be installed first.
-          
-          ## Installation
-          1. Extract to /home/dviha/dvi-bridge/
-          2. Install requirements from sidecar/requirements.txt
-          3. Set up systemd service for webbridge
-          4. Access web interface at http://[rpi-ip]:5000
-          
-          See main repository for detailed instructions.
-          EOF
-
-          # Package it
-          tar czf release/dvi-sidecar-${{ steps.version.outputs.version }}.rpi.tar.gz -C release sidecar-package
-
-          echo "== Sidecar package =="
-          find release/sidecar-package -type f -print
-
-      # -----------------------------
-      # 6. Build Complete Runtime Bundle (Legacy/All-in-One)
-      # -----------------------------
-      - name: Build Complete Runtime Bundle
-        run: |
-          mkdir -p release/complete-runtime
-
-          # Core bridge files
-          cp src/bridge/bridge.py release/complete-runtime/
-          cp src/history_store.py release/complete-runtime/
-          cp src/bridge/read_static_values_modbustk.py release/complete-runtime/
-
-          # Sidecar files
-          mkdir -p release/complete-runtime/sidecar/www
-          cp src/sidecar/webbridge.py release/complete-runtime/sidecar/
-          cp src/sidecar/entity_map.py release/complete-runtime/sidecar/
-          cp src/sidecar/registration.py release/complete-runtime/sidecar/
-          cp src/sidecar/device_channel.py release/complete-runtime/sidecar/
-          cp src/sidecar/heartbeat.py release/complete-runtime/sidecar/
-          cp src/sidecar/tunnel_watchdog.py release/complete-runtime/sidecar/
-          cp src/sidecar/wait_for_tunnels.py release/complete-runtime/sidecar/
-          cp src/sidecar/.env.example release/complete-runtime/sidecar/
-          cp -r src/sidecar/www/* release/complete-runtime/sidecar/www/
-
-          # Version file
-          echo "${{ steps.version.outputs.version }}" > release/complete-runtime/VERSION
-
-          # Merge requirements from both bridge and sidecar
-          cat src/bridge/requirements.txt > release/complete-runtime/requirements.txt
-          echo "" >> release/complete-runtime/requirements.txt
-          cat >> release/complete-runtime/requirements.txt << 'EOF'
-          flask
-          python-dotenv
-          requests
-          websocket-client
-          EOF
-          awk 'NF && !seen[$0]++' release/complete-runtime/requirements.txt > release/complete-runtime/requirements.txt.tmp
-          mv release/complete-runtime/requirements.txt.tmp release/complete-runtime/requirements.txt
-
-          # systemd service files
-          cp -r src/systemd release/complete-runtime/
-
-          # Package it
-          tar czf release/dvi-complete-runtime-${{ steps.version.outputs.version }}.rpi.tar.gz -C release complete-runtime
-
-          echo "== Complete runtime package =="
-          find release/complete-runtime -type f -print
+      - name: Build HA, sidecar and combined packages
+        run: python3 script/build-rpi-packages.py "${{ steps.version.outputs.version }}"
 
       # -----------------------------
       # 7. Build Installation Scripts Package
@@ -297,7 +158,7 @@ jobs:
           ## Available Packages
           
           - **dvi-bridge-basic-$VERSION.rpi.tar.gz** - MQTT bridge only
-          - **dvi-sidecar-$VERSION.rpi.tar.gz** - Web interface (requires bridge)
+          - **dvi-sidecar-$VERSION.rpi.tar.gz** - Standalone bridge, history, web UI and remote access (no MQTT)
           - **dvi-complete-runtime-$VERSION.rpi.tar.gz** - Complete all-in-one package
           - **dvi-installation-scripts-$VERSION.rpi.tar.gz** - Installation scripts
           
@@ -348,7 +209,7 @@ jobs:
             Browse to [bridge_assets/${{ steps.version.outputs.version }}](https://github.com/ruteclrp/dvi-bridge-standalone/tree/${{ steps.version.outputs.branch }}/bridge_assets/${{ steps.version.outputs.version }}) and download:
             
             - **dvi-bridge-basic-${{ steps.version.outputs.version }}.rpi.tar.gz** - MQTT bridge only, minimal installation
-            - **dvi-sidecar-${{ steps.version.outputs.version }}.rpi.tar.gz** - Web interface (requires bridge running separately)
+            - **dvi-sidecar-${{ steps.version.outputs.version }}.rpi.tar.gz** - Standalone bridge, history, web UI and remote access (no MQTT)
             - **dvi-complete-runtime-${{ steps.version.outputs.version }}.rpi.tar.gz** - Everything included (bridge + sidecar)
             - **dvi-installation-scripts-${{ steps.version.outputs.version }}.rpi.tar.gz** - Installation scripts (install.sh, update.sh, setup-registration.sh)
             

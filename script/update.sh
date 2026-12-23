@@ -46,25 +46,21 @@ RELEASE_DIR="$BASE/releases/$LATEST"
 mkdir -p "$RELEASE_DIR"
 cd /tmp
 
-# Update bridge if installed
-if [ "$HAS_BRIDGE" = true ]; then
-  echo "Downloading bridge update..."
-  BRIDGE_TAR="dvi-bridge-basic-$LATEST.rpi.tar.gz"
-  URL="https://raw.githubusercontent.com/$REPO/main/bridge_assets/$LATEST/$BRIDGE_TAR"
-  wget -q "$URL" -O "$BRIDGE_TAR"
-  tar xzf "$BRIDGE_TAR" -C "$RELEASE_DIR" --strip-components=1
-  echo "✓ Bridge updated"
+PROFILE=$(cat "$BASE/current/PROFILE" 2>/dev/null || true)
+if [ -z "$PROFILE" ]; then
+  # Older sidecar installations also used MQTT; preserve both integrations.
+  if [ "$HAS_SIDECAR" = true ]; then PROFILE=combined; else PROFILE=ha; fi
 fi
-
-# Update sidecar if installed
-if [ "$HAS_SIDECAR" = true ]; then
-  echo "Downloading sidecar update..."
-  SIDECAR_TAR="dvi-sidecar-$LATEST.rpi.tar.gz"
-  URL="https://raw.githubusercontent.com/$REPO/main/bridge_assets/$LATEST/$SIDECAR_TAR"
-  wget -q "$URL" -O "$SIDECAR_TAR"
-  tar xzf "$SIDECAR_TAR" -C "$RELEASE_DIR" --strip-components=1
-  echo "✓ Sidecar updated"
-fi
+case "$PROFILE" in
+  ha) TARBALL="dvi-bridge-basic-$LATEST.rpi.tar.gz" ;;
+  sidecar) TARBALL="dvi-sidecar-$LATEST.rpi.tar.gz" ;;
+  combined) TARBALL="dvi-complete-runtime-$LATEST.rpi.tar.gz" ;;
+  *) echo "Error: Unknown installed profile '$PROFILE'"; exit 1 ;;
+esac
+echo "Downloading $PROFILE update..."
+URL="https://raw.githubusercontent.com/$REPO/main/bridge_assets/$LATEST/$TARBALL"
+wget -q "$URL" -O "$TARBALL"
+tar xzf "$TARBALL" -C "$RELEASE_DIR" --strip-components=1
 
 echo ""
 echo "== Updating Python dependencies =="
@@ -79,13 +75,13 @@ elif [ -f "$RELEASE_DIR/sidecar/requirements.txt" ]; then
 fi
 
 echo "== Preparing persistent sensor history =="
-if ! grep -Eq '^[[:space:]]*(export[[:space:]]+)?DVI_HISTORY_DIR[[:space:]]*=' "$BASE/.env"; then
+if [ "$PROFILE" != ha ] && ! grep -Eq '^[[:space:]]*(export[[:space:]]+)?DVI_HISTORY_DIR[[:space:]]*=' "$BASE/.env"; then
   printf '\nDVI_HISTORY_DIR=%s/history\n' "$BASE" >> "$BASE/.env"
 fi
 
 # Stop before switching releases so pending SQLite samples are committed.
 sudo systemctl stop bridge.service
-if [ -f "$BASE/current/sensor_history.json" ] && [ ! -f "$RELEASE_DIR/sensor_history.json" ]; then
+if [ "$PROFILE" != ha ] && [ -f "$BASE/current/sensor_history.json" ] && [ ! -f "$RELEASE_DIR/sensor_history.json" ]; then
   sudo cp -p "$BASE/current/sensor_history.json" "$RELEASE_DIR/sensor_history.json"
 fi
 

@@ -1,0 +1,4 @@
+minimalmodbus
+python-dotenv
+modbus-tk
+pyserial

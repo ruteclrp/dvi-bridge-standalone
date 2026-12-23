@@ -1,8 +1,10 @@
+from __future__ import annotations
+
 from dotenv import load_dotenv
+import argparse
 import sys
 import os
 import minimalmodbus
-import paho.mqtt.client as mqtt
 import struct
 import json
 import time
@@ -13,16 +15,35 @@ import subprocess
 import socket  # <-- nødvendig til _get_default_gateway_linux
 import tempfile
 import atexit
-import logging
 import signal
-from datetime import datetime
 from pathlib import Path
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
+
+if TYPE_CHECKING:
+    from bridge_history import BridgeHistory
+    from bridge_mqtt import MqttBridge
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from history_store import HistoryStore
-
 load_dotenv()  # Load serial configuration before attempting auto-detection.
+
+
+def load_profile() -> str:
+    profile_file = Path(__file__).with_name("PROFILE")
+    default = os.getenv("DVI_BRIDGE_PROFILE")
+    if default is None:
+        default = profile_file.read_text().strip() if profile_file.exists() else "combined"
+    parser = argparse.ArgumentParser(description="DVI heat pump bridge")
+    profiles = ("ha", "sidecar", "combined")
+    parser.add_argument("--profile", choices=profiles, default=default)
+    profile = parser.parse_args().profile
+    if profile not in profiles:
+        parser.error(f"Invalid bridge profile: {profile!r}")
+    return profile
+
+
+PROFILE = load_profile()
+SIDECAR_ENABLED = PROFILE != "ha"
+MQTT_ENABLED = PROFILE != "sidecar"
 
 serial_port = os.getenv("SERIAL_PORT", "").strip()
 if serial_port:
@@ -41,11 +62,6 @@ warnings.filterwarnings("ignore", category=DeprecationWarning)
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_VALUES_SCRIPT = os.path.join(SCRIPT_DIR, "read_static_values_modbustk.py")
-
-# History tracking
-HISTORY_SAMPLE_INTERVAL = 15  # Sample every 15 seconds
-USAGE_DAILY_FILE = os.path.join(SCRIPT_DIR, "meter_usage_daily.json")
-USAGE_DAILY_RETENTION_DAYS = 400
 
 BRIDGE_BASE = Path("/home/dviha/dvi-bridge")
 OPEN_REQUEST_FILE = BRIDGE_BASE / "open_request.json"
@@ -236,7 +252,7 @@ SERVICE_YY: Optional[str] = os.getenv("SERVICE_YY") or None
 if PUMP_ID:
     print(f"🆔 Fabrication ID set to: {PUMP_ID}")
 else:
-    print("⚠️ No fabrication ID (FABNR) found – will not be able to upload data to DVI backend.")
+    print("⚠️ No fabrication ID (FABNR) found.")
 
 if SWBOT or SWTOP:
     print(f"ℹ️ SW versions from .env: SWBOT={SWBOT or 'unknown'}, SWTOP={SWTOP or 'unknown'}")
@@ -263,134 +279,6 @@ instrument.serial.timeout = 2
 instrument.mode = minimalmodbus.MODE_RTU
 
 modbus_lock = threading.Lock()
-
-# Read credentials and broker info from environment variables
-MQTT_USER: Optional[str] = os.getenv("MQTT_USER") or None
-MQTT_PASS: Optional[str] = os.getenv("MQTT_PASS") or None
-MQTT_HOST = os.getenv("MQTT_HOST", "127.0.0.1")
-MQTT_PORT = int(os.getenv("MQTT_PORT", "1883"))
-
-# MQTT setup
-mqtt_client = mqtt.Client()
-mqtt_client.reconnect_delay_set(min_delay=1, max_delay=120)
-
-# Only set username/password if both are provided (support brokers with no auth)
-if MQTT_USER and MQTT_PASS:
-    mqtt_client.username_pw_set(MQTT_USER, MQTT_PASS)
-
-def _build_device_info() -> dict:
-    pump_model = PUMP_TYPE or "Unknown"
-    device = {
-        "name": f"DVI {pump_model}",
-        "identifiers": [f"dvi_{pump_model.lower()}"],
-        "manufacturer": "DVI",
-        "model": f"{pump_model} Heatpump"
-    }
-    if PUMP_ID:
-        device["identifiers"].append(f"pump_{PUMP_ID}")
-        device["serial_number"] = PUMP_ID
-    # Brug SWTOP som primær sw_version, ellers SWBOT
-    sw = SWTOP or SWBOT
-    if sw:
-        device["sw_version"] = sw
-    return device
-
-def publish_discovery_sensor(name, unique_id, value_template,
-                             unit=None, device_class=None, entity_category=None, state_class=None):
-    config_topic = f"homeassistant/sensor/{unique_id}/config"
-    payload = {
-        "name": name,
-        "state_topic": "dvi/measurement",
-        "value_template": value_template,
-        "unique_id": unique_id,
-        "device": _build_device_info()
-    }
-    if unit: payload["unit_of_measurement"] = unit
-    if device_class: payload["device_class"] = device_class
-    if state_class: payload["state_class"] = state_class
-    if entity_category: payload["entity_category"] = entity_category
-    msg = json.dumps(payload)
-    mqtt_client.publish(config_topic, msg, retain=True)
-
-def publish_discovery_binary(name, unique_id, coil_key, device_class=None):
-    config_topic = f"homeassistant/binary_sensor/{unique_id}/config"
-    value_template = (
-        f"{{{{ 'ON' if value_json.coils['{coil_key}'] == 1 else 'OFF' }}}}"
-    )
-    payload = {
-        "name": name,
-        "state_topic": "dvi/measurement",
-        "value_template": value_template,
-        "unique_id": unique_id,
-        "device": _build_device_info(),
-        "entity_category": "diagnostic"
-    }
-    if device_class:
-        payload["device_class"] = device_class
-    mqtt_client.publish(config_topic, json.dumps(payload), retain=True)
-
-
-def publish_discovery_binary_template(
-    name,
-    unique_id,
-    value_template,
-    json_attributes_topic=None,
-    json_attributes_template=None,
-    device_class=None,
-    entity_category=None,
-):
-    config_topic = f"homeassistant/binary_sensor/{unique_id}/config"
-    payload = {
-        "name": name,
-        "state_topic": "dvi/measurement",
-        "value_template": value_template,
-        "unique_id": unique_id,
-        "device": _build_device_info(),
-    }
-    if device_class:
-        payload["device_class"] = device_class
-    if entity_category:
-        payload["entity_category"] = entity_category
-    if json_attributes_topic:
-        payload["json_attributes_topic"] = json_attributes_topic
-    if json_attributes_template:
-        payload["json_attributes_template"] = json_attributes_template
-    mqtt_client.publish(config_topic, json.dumps(payload), retain=True)
-
-def publish_discovery_number(name, unique_id, command_topic, state_template,
-                             min_val=0, max_val=100, step=1, unit=None, entity_category=None):
-    config_topic = f"homeassistant/number/{unique_id}/config"
-    payload = {
-        "name": name,
-        "command_topic": command_topic,
-        "state_topic": "dvi/measurement",
-        "value_template": state_template,
-        "unique_id": unique_id,
-        "min": min_val,
-        "max": max_val,
-        "step": step,
-        "mode": "box",
-        "device": _build_device_info()
-    }
-    if unit: payload["unit_of_measurement"] = unit
-    if entity_category: payload["entity_category"] = entity_category
-    mqtt_client.publish(config_topic, json.dumps(payload), retain=True)
-
-def publish_discovery_select(name, unique_id, command_topic, state_template, options, entity_category=None):
-    config_topic = f"homeassistant/select/{unique_id}/config"
-    payload = {
-        "name": name,
-        "command_topic": command_topic,
-        "state_topic": "dvi/measurement",
-        "value_template": state_template,
-        "unique_id": unique_id,
-        "options": options,
-        "device": _build_device_info()
-    }
-    if entity_category:
-        payload["entity_category"] = entity_category
-    msg = json.dumps(payload)
-    mqtt_client.publish(config_topic, msg, retain=True)
 
 # Coil mapping
 # Base coil names for AW (Air-to-Water) type - all coils valid
@@ -557,7 +445,7 @@ def resolve_curve_register(which: str) -> Optional[dict]:
     return {"read": config["read"][which], "write": config["write"][which]}
 
 
-# --- MQTT command handling for Modbus writes ---
+# --- Shared command handling for Modbus writes ---
 command_map = {
     "dvi/command/cvstate": {"register": 0x101, "scale": 1},
     "dvi/command/cvcurve": {"register": 0x102, "scale": 1},
@@ -574,6 +462,8 @@ command_map = {
     "dvi/command/curveset12": {"dynamic_curve": "12", "scale": 1},
     "dvi/command/open_request": {"special": "open_request"},
 }
+if not SIDECAR_ENABLED:
+    command_map.pop("dvi/command/open_request")
 
 # Map string payloads from HA selects to numeric register values
 select_map = {
@@ -585,10 +475,8 @@ select_map = {
     "dvi/command/heatpumpstate": {"Stand by": 2, "On": 4},
 }
 
-def on_message(client, userdata, msg):
+def handle_command(topic: str, payload_str: str) -> None:
     try:
-        topic = msg.topic
-        payload_str = msg.payload.decode().strip()
         cfg = command_map.get(topic)
         if not cfg:
             return
@@ -597,11 +485,11 @@ def on_message(client, userdata, msg):
             action = payload_str.strip().lower()
             if action == "confirm":
                 _write_open_confirm(_get_pump_id())
-                print("✅ Open request confirmed via MQTT")
+                print("✅ Open request confirmed")
                 return
             if action == "close":
                 _write_open_close(_get_pump_id())
-                print("✅ Open request closed via MQTT")
+                print("✅ Open request closed")
                 return
             print(f"⚠️ Unknown open_request action: {payload_str}")
             return
@@ -633,127 +521,11 @@ def on_message(client, userdata, msg):
         print(f"✅ FC06 write: topic={topic} value={value_raw} reg=0x{cfg['register']:02X}")
 
     except Exception as e:
-        print(f"❌ Command handling failed for {msg.topic}: {e}")
+        print(f"❌ Command handling failed for {topic}: {e}")
 
 # --- File-based command processing (standalone mode) ---
 
 COMMANDS_FILE = os.path.join(SCRIPT_DIR, "commands.json")
-
-def save_history_sample(sensors_dict):
-    """Queue sensor readings without disk I/O in the polling loop."""
-    try:
-        history_store.sample(sensors_dict)
-    except BufferError:
-        logging.exception("Sensor history sample dropped because persistence is falling behind")
-
-def _safe_float(value):
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return None
-
-def _safe_int(value):
-    try:
-        return int(round(float(value)))
-    except (TypeError, ValueError):
-        return None
-
-def _safe_energy(value):
-    try:
-        return round(float(value), 1)
-    except (TypeError, ValueError):
-        return None
-
-def load_daily_usage_history():
-    """Load daily meter snapshots keyed by date (YYYY-MM-DD)."""
-    if os.path.exists(USAGE_DAILY_FILE):
-        try:
-            with open(USAGE_DAILY_FILE, "r") as f:
-                data = json.load(f)
-                if isinstance(data, dict):
-                    return data
-        except Exception:
-            pass
-    return {}
-
-def save_daily_usage_snapshot(last_inputs, last_writes, now_ts=None):
-    """Persist daily cumulative meter snapshots (first + hourly latest)."""
-    if now_ts is None:
-        now_ts = time.time()
-
-    snapshot = {
-        "comp_hours": _safe_int(last_writes.get("comp_hours")),
-        "vv_hours": _safe_int(last_writes.get("vv_hours")),
-        "heating_hours": _safe_int(last_writes.get("heating_hours")),
-        "em23_energy": _safe_energy(last_inputs.get("em23_energy")),
-    }
-
-    if all(v is None for v in snapshot.values()):
-        return
-
-    now_dt = datetime.fromtimestamp(now_ts)
-    date_key = now_dt.strftime("%Y-%m-%d")
-    usage_history = load_daily_usage_history()
-    existing = usage_history.get(date_key)
-
-    # Backward compatibility: convert legacy flat format to nested first/latest format
-    if isinstance(existing, dict) and "first" not in existing and "latest" not in existing:
-        existing = {
-            "first": {
-                "comp_hours": _safe_int(existing.get("comp_hours")),
-                "vv_hours": _safe_int(existing.get("vv_hours")),
-                "heating_hours": _safe_int(existing.get("heating_hours")),
-                "em23_energy": _safe_energy(existing.get("em23_energy")),
-            },
-            "latest": {
-                "comp_hours": _safe_int(existing.get("comp_hours")),
-                "vv_hours": _safe_int(existing.get("vv_hours")),
-                "heating_hours": _safe_int(existing.get("heating_hours")),
-                "em23_energy": _safe_energy(existing.get("em23_energy")),
-            },
-            "updated_at": int(existing.get("updated_at") or now_ts),
-            "hourly": {},
-        }
-
-    if not isinstance(existing, dict) or "first" not in existing or "latest" not in existing:
-        usage_history[date_key] = {
-            "first": dict(snapshot),
-            "latest": dict(snapshot),
-            "updated_at": int(now_ts),
-            "hourly": {now_dt.strftime("%H"): dict(snapshot)},
-        }
-    else:
-        # Update latest at most once per hour to avoid high write frequency
-        updated_at = existing.get("updated_at")
-        should_update_latest = True
-        if updated_at:
-            try:
-                prev_dt = datetime.fromtimestamp(int(updated_at))
-                should_update_latest = prev_dt.strftime("%Y-%m-%d-%H") != now_dt.strftime("%Y-%m-%d-%H")
-            except Exception:
-                should_update_latest = True
-
-        if should_update_latest:
-            existing["latest"] = dict(snapshot)
-            existing["updated_at"] = int(now_ts)
-            hourly = existing.get("hourly") if isinstance(existing.get("hourly"), dict) else {}
-            hourly[now_dt.strftime("%H")] = dict(snapshot)
-            existing["hourly"] = hourly
-
-        usage_history[date_key] = existing
-
-    # Keep only newest N days
-    sorted_dates = sorted(usage_history.keys())
-    if len(sorted_dates) > USAGE_DAILY_RETENTION_DAYS:
-        dates_to_remove = sorted_dates[: len(sorted_dates) - USAGE_DAILY_RETENTION_DAYS]
-        for d in dates_to_remove:
-            usage_history.pop(d, None)
-
-    usage_dir = os.path.dirname(os.path.abspath(USAGE_DAILY_FILE))
-    with tempfile.NamedTemporaryFile(mode="w", dir=usage_dir, delete=False) as tmp:
-        json.dump(usage_history, tmp)
-        tmp_path = tmp.name
-    os.replace(tmp_path, USAGE_DAILY_FILE)
 
 def process_file_commands():
     """Read commands.json, execute all select and number commands, remove processed"""
@@ -826,353 +598,6 @@ def process_file_commands():
             
     except Exception as e:
         print(f"❌ Error processing file commands: {e}")
-
-# --- FC06 registers discovery ---
-
-fc06_registers = {
-    0x01: "cv_mode",
-    0x02: "cv_curve",
-    0x03: "cv_setpoint",
-    0x04: "cv_night",
-    0x0A: "vv_mode",
-    0x0B: "vv_setpoint",
-    0x0C: "vv_schedule",
-    0x0F: "aux_heating",
-    0x9C: "heatpump_state",
-    0xA1: "comp_hours",
-    0xA2: "vv_hours",
-    0xA3: "heating_hours",
-    0xD0: "curve_temp",
-    0x1A: "central_heating_config",
-    0x1B: "cv_max",
-    0x1C: "cv_min",
-    0x29: "sv_installed"
-#    0x8D: "outdoor_cal"
-}
-
-# Special FC06 sensor definitions
-special_fc06 = {
-    "comp_hours": {
-        "unit": "h",
-        "device_class": "duration",
-        "state_class": "total_increasing"
-    },
-    "vv_hours": {
-        "unit": "h",
-        "device_class": "duration",
-        "state_class": "total_increasing"
-    },
-    "heating_hours": {
-        "unit": "h",
-        "device_class": "duration",
-        "state_class": "total_increasing"
-    }
-}
-
-# Define the valid options for each mode register
-mode_options = {
-    "cv_mode": ["Off", "On"],
-    "cv_night": ["Timer", "Constant day", "Constant night"],
-    "vv_mode": ["Off", "On", "Timer"],
-    "vv_schedule": ["Timer", "Constant on", "Constant off"],
-    "aux_heating": ["Off", "Automatic", "Backup operation"],
-    "heatpump_state": ["Stand by", "On"],
-}
-
-# --- Samlet discovery-funktion (placeret EFTER fc06_registers/special_fc06/mode_options) ---
-
-def publish_all_discovery() -> None:
-    """Publish alle Home Assistant discovery configs (kaldes ved hver MQTT connect)."""
-
-    # Filter coils and sensors based on detected pump type (AW vs BW)
-    active_coils = filter_coils_by_type(PUMP_TYPE)
-    active_fc04 = filter_fc04_by_type(PUMP_TYPE, SV_INSTALLED)
-
-    mqtt_client.publish(
-        "homeassistant/select/dvi_fc06_central_heating_config/config", "", retain=True,
-    )
-    all_temperature_keys = set(fc04_labels_aw) | set(fc04_labels_bw) | {"sensor_9"}
-    for key in all_temperature_keys - active_fc04.keys():
-        mqtt_client.publish(f"homeassistant/sensor/dvi_fc04_{key}/config", "", retain=True)
-
-    # Coils -> binary_sensors
-    for idx, label in active_coils.items():
-        publish_discovery_binary(
-            name=label,
-            unique_id=f"dvi_coil_{idx}",
-            coil_key=label
-        )
-
-    publish_discovery_binary_template(
-        name="Open request",
-        unique_id="dvi_open_request",
-        value_template="{{ 'ON' if value_json.open_request and value_json.open_request.state == 'on' else 'OFF' }}",
-        json_attributes_topic="dvi/measurement",
-        json_attributes_template="{{ value_json.open_request | default({}) | tojson }}",
-    )
-
-    # FC04 sensors -> temperature sensors
-    for key, label in active_fc04.items():
-        publish_discovery_sensor(
-            name=label,
-            unique_id=f"dvi_fc04_{key}",
-            value_template=f"{{{{ value_json.input_registers.get('{label}', 'unknown') }}}}",
-            unit="°C",
-            device_class="temperature",
-            state_class="measurement"
-        )
-
-    # Special FC04 cases
-    publish_discovery_sensor(
-        name="em23_power",
-        unique_id="dvi_fc04_power",
-        value_template="{{ value_json.input_registers['em23_power'] | float | round(3) }}",
-        unit="kW",
-        device_class="power",
-        state_class="measurement"
-    )
-    publish_discovery_sensor(
-        name="em23_energy",
-        unique_id="dvi_fc04_energy",
-        value_template="{{ value_json.input_registers['em23_energy'] }}",
-        unit="kWh",
-        device_class="energy",
-        state_class="total_increasing"
-    )
-
-    # Install / service date as diagnostic sensors
-    publish_discovery_sensor(
-        name="Installation Date",
-        unique_id="dvi_static_install_date",
-        value_template="{{ '%s-%s-%s' | format(value_json.install_date.dd, value_json.install_date.mm, value_json.install_date.yy) }}",
-        entity_category="diagnostic"
-    )
-    publish_discovery_sensor(
-        name="Service Date",
-        unique_id="dvi_static_service_date",
-        value_template="{{ '%s-%s-%s' | format(value_json.service_date.dd, value_json.service_date.mm, value_json.service_date.yy) }}",
-        entity_category="diagnostic"
-    )
-
-    # Pump type, ID, and firmware versions
-    publish_discovery_sensor(
-        name="Pump Type",
-        unique_id="dvi_static_pump_type",
-        value_template="{{ value_json.pump_type }}"
-    )
-    publish_discovery_sensor(
-        name="Pump ID",
-        unique_id="dvi_static_pumpid",
-        value_template="{{ value_json.pumpid }}",
-        entity_category="diagnostic"
-    )
-    publish_discovery_sensor(
-        name="Firmware Version Bottom",
-        unique_id="dvi_static_sw_bot",
-        value_template="{{ value_json.sw_bot }}",
-        entity_category="diagnostic"
-    )
-    publish_discovery_sensor(
-        name="Firmware Version Top",
-        unique_id="dvi_static_sw_top",
-        value_template="{{ value_json.sw_top }}",
-        entity_category="diagnostic"
-    )
-
-    # FC06 discovery
-    for reg, label in fc06_registers.items():
-        try:
-            if label == "sv_installed":
-                publish_discovery_binary_template(
-                    name="SV installed",
-                    unique_id="dvi_fc06_sv_installed",
-                    value_template="{{ 'ON' if value_json.write_registers['sv_installed'] == 1 else 'OFF' }}",
-                    entity_category="diagnostic",
-                )
-                print("🟢 Published binary sensor discovery: sv_installed")
-
-            elif label == "central_heating_config":
-                publish_discovery_sensor(
-                    name="Central heating configuration",
-                    unique_id="dvi_static_central_heating_config",
-                    value_template="""{% set map = {0: 'Under floor heating w/o shunt',
-                        1: 'Under floor heating w. shunt', 2: 'Radiator and mixed systems'} %}
-                        {{ map[value_json.write_registers['central_heating_config']] }}""",
-                    entity_category="diagnostic",
-                )
-
-            elif label in mode_options:
-                cmd_topic = {
-                    "cv_mode": "dvi/command/cvstate",
-                    "cv_night": "dvi/command/cvnight",
-                    "vv_mode": "dvi/command/vvstate",
-                    "vv_schedule": "dvi/command/vvschedule",
-                    "aux_heating": "dvi/command/tvstate",
-                    "heatpump_state": "dvi/command/heatpumpstate",
-                }[label]
-
-                mapping = {
-                    "cv_mode": {0: "Off", 1: "On"},
-                    "cv_night": {0: "Timer", 1: "Constant day", 2: "Constant night"},
-                    "vv_mode": {0: "Off", 1: "On", 2: "Timer"},
-                    "vv_schedule": {0: "Timer", 1: "Constant on", 2: "Constant off"},
-                    "aux_heating": {0: "Off", 1: "Automatic", 2: "Backup operation"},
-                    "heatpump_state": {2: "Stand by", 4: "On"},
-                }[label]
-
-                publish_discovery_select(
-                    name=label,
-                    unique_id=f"dvi_fc06_{label}",
-                    command_topic=cmd_topic,
-                    state_template=f"""
-                      {{% set map = {mapping} %}}
-                      {{{{ map[value_json.write_registers['{label}']] }}}}
-                    """,
-                    options=mode_options[label]
-                )
-                print(f"🟢 Published select discovery: {label} -> {cmd_topic}")
-
-            elif label == "cv_curve":
-                publish_discovery_number(
-                    name=label,
-                    unique_id=f"dvi_fc06_{label}",
-                    command_topic="dvi/command/cvcurve",
-                    state_template=f"{{{{ value_json.write_registers['{label}'] }}}}",
-                    min_val=1,
-                    max_val=20,
-                    step=1
-                )
-                print(f"🟢 Published number discovery: {label} -> dvi/command/cvcurve")
-
-            elif label == "vv_setpoint":
-                publish_discovery_number(
-                    name=label,
-                    unique_id=f"dvi_fc06_{label}",
-                    command_topic="dvi/command/vvsetpoint",
-                    state_template=f"{{{{ value_json.write_registers['{label}'] }}}}",
-                    min_val=10,
-                    max_val=60,
-                    step=1,
-                    unit="°C"
-                )
-                print(f"🟢 Published number discovery: {label} -> dvi/command/vvsetpoint")
-
-            elif label == "cv_max":
-                publish_discovery_number(
-                    name=label,
-                    unique_id=f"dvi_fc06_{label}",
-                    command_topic="dvi/command/cvmax",
-                    state_template=f"{{{{ value_json.write_registers['{label}'] }}}}",
-                    min_val=20,
-                    max_val=55,
-                    step=1,
-                    unit="°C",
-                    entity_category="config"
-                )
-                print(f"🟢 Published number discovery: {label} -> dvi/command/cvmax")
-
-            elif label == "cv_min":
-                publish_discovery_number(
-                    name=label,
-                    unique_id=f"dvi_fc06_{label}",
-                    command_topic="dvi/command/cvmin",
-                    state_template=f"{{{{ value_json.write_registers['{label}'] }}}}",
-                    min_val=10,
-                    max_val=45,
-                    step=1,
-                    unit="°C",
-                    entity_category="config"
-                )
-                print(f"🟢 Published number discovery: {label} -> dvi/command/cvmin")
-
-            elif label == "curve_temp":
-                publish_discovery_sensor(
-                    name=label,
-                    unique_id=f"dvi_fc06_{label}",
-                    value_template=f"{{{{ value_json.write_registers['{label}'] }}}}",
-                    unit="°C",
-                    device_class="temperature",
-                    state_class="measurement"
-                )
-                print(f"🟢 Published sensor discovery: {label}")
-
-            elif label == "cv_setpoint":
-                publish_discovery_sensor(
-                    name=label,
-                    unique_id=f"dvi_fc06_{label}",
-                    value_template=f"{{{{ value_json.write_registers['{label}'] }}}}",
-                    unit="°C",
-                    device_class="temperature",
-                    state_class="measurement"
-                )
-                print(f"🟢 Published sensor discovery: {label}")
-
-            elif label in special_fc06:
-                cfg = special_fc06[label]
-                publish_discovery_sensor(
-                    name=label,
-                    unique_id=f"dvi_fc06_{label}",
-                    value_template=f"{{{{ value_json.write_registers['{label}'] }}}}",
-                    unit=cfg.get("unit"),
-                    device_class=cfg.get("device_class"),
-                    state_class=cfg.get("state_class")
-                )
-                print(f"🟢 Published sensor discovery: {label}")
-
-            else:
-                publish_discovery_sensor(
-                    name=label,
-                    unique_id=f"dvi_fc06_{label}",
-                    value_template=f"{{{{ value_json.write_registers['{label}'] }}}}",
-                    state_class="measurement"
-                )
-                print(f"🟢 Published sensor discovery: {label}")
-
-        except Exception as e:
-            print(f"⚠️ Discovery generation failed for {label}: {e}")
-
-    publish_discovery_number(
-        name="curve_set_-12",
-        unique_id="dvi_fc06_curve_set_-12",
-        command_topic="dvi/command/curveset-12",
-        state_template="{{ value_json.write_registers['curve_set_-12_read'] }}",
-        min_val=10,
-        max_val=80,
-        step=1,
-        unit="°C",
-        entity_category="config"
-    )
-    print("🟢 Published number discovery: curve_set_-12 -> dvi/command/curveset-12")
-
-    publish_discovery_number(
-        name="curve_set_12",
-        unique_id="dvi_fc06_curve_set_12",
-        command_topic="dvi/command/curveset12",
-        state_template="{{ value_json.write_registers['curve_set_12_read'] }}",
-        min_val=10,
-        max_val=80,
-        step=1,
-        unit="°C",
-        entity_category="config"
-    )
-    print("🟢 Published number discovery: curve_set_12 -> dvi/command/curveset12")
-
-
-# --- MQTT callbacks (EFTER publish_all_discovery er defineret) --------------
-
-def on_connect(client, userdata, flags, rc):
-    if rc == 0:
-        print("✅ Connected to MQTT broker")
-        for t in command_map:
-            client.subscribe(t)
-        publish_all_discovery()
-    else:
-        print(f"❌ MQTT connection failed with code {rc}")
-
-mqtt_client.on_connect = on_connect
-for t in command_map:
-    mqtt_client.subscribe(t)
-mqtt_client.on_message = on_message
 
 # --- Netværksinfo helpers (replikeret fra functions.py) ---------------------
 
@@ -1277,7 +702,6 @@ def _push_network_config_to_modbus() -> None:
 last_coil_update = 0
 last_fc04_update = 0
 last_misc_update = 0
-last_history_sample = 0
 
 last_coils = {}
 last_inputs = {}
@@ -1308,20 +732,41 @@ CURVE_MAPS = {
 
 print(f"✅ Startup configuration: pump={PUMP_TYPE}, heating={CENTRAL_HEATING_CONFIG}, SV={SV_INSTALLED}")
 
-# Start MQTT and push net config once at startup
-mqtt_client.connect(MQTT_HOST, MQTT_PORT, 60)
-mqtt_client.loop_start()
+def start_optional_features() -> tuple[Optional["MqttBridge"], Optional["BridgeHistory"]]:
+    transport = None
+    recorder = None
+    active_sensors = filter_fc04_by_type(PUMP_TYPE, SV_INSTALLED)
+    if MQTT_ENABLED:
+        from bridge_mqtt import MqttBridge
+
+        transport = MqttBridge(
+            pump_type=PUMP_TYPE, pump_id=PUMP_ID, sw_top=SWTOP, sw_bot=SWBOT,
+            coils=filter_coils_by_type(PUMP_TYPE), sensors=active_sensors,
+            inactive_sensors=(set(fc04_labels_aw) | set(fc04_labels_bw) | {"sensor_9"})
+                             - active_sensors.keys(),
+            command_topics=command_map, on_command=handle_command,
+            remote_access=SIDECAR_ENABLED,
+        )
+        transport.start()
+        atexit.register(transport.close)
+    if SIDECAR_ENABLED:
+        from bridge_history import BridgeHistory
+
+        directory = Path(os.getenv("DVI_HISTORY_DIR", str(Path(STATE_PATH).resolve().parent)))
+        recorder = BridgeHistory(
+            directory, Path(SCRIPT_DIR), pump_type=PUMP_TYPE,
+            sensor_labels=active_sensors.values(),
+        )
+        recorder.start()
+        atexit.register(recorder.close)
+    return transport, recorder
+
+
+mqtt_transport, history_recorder = start_optional_features()
 
 # Skriv IP/gateway/DNS og netstatus til DVI via STM32 bridge ved opstart
 _push_network_config_to_modbus()
 
-history_directory = Path(os.getenv("DVI_HISTORY_DIR", str(Path(STATE_PATH).resolve().parent)))
-history_store = HistoryStore(
-    history_directory,
-    legacy_file=Path(SCRIPT_DIR) / "sensor_history.json",
-)
-history_store.start()
-atexit.register(history_store.close)
 shutdown_requested = threading.Event()
 signal.signal(signal.SIGTERM, lambda _signum, _frame: shutdown_requested.set())
 signal.signal(signal.SIGINT, lambda _signum, _frame: shutdown_requested.set())
@@ -1330,7 +775,8 @@ while not shutdown_requested.is_set():
     now = time.time()
 
     # Process file-based commands (standalone mode)
-    process_file_commands()
+    if SIDECAR_ENABLED:
+        process_file_commands()
 
     # Coils every 13s
     if now - last_coil_update >= 13:
@@ -1419,38 +865,8 @@ while not shutdown_requested.is_set():
 
         last_misc_update = now
 
-    # Sample sensor history every 15 seconds; older data is compacted after 48 hours.
-    if now - last_history_sample >= HISTORY_SAMPLE_INTERVAL:
-        # Build history sensors dict based on available sensors
-        history_sensors = {}
-        active_fc04 = filter_fc04_by_type(PUMP_TYPE, SV_INSTALLED)
-        
-        # Only include sensors that are applicable to this pump type
-        for sensor_label in active_fc04.values():
-            val = last_inputs.get(sensor_label)
-            if val is not None:
-                history_sensors[sensor_label] = val
-        
-        # Add defrost status if available
-        defrost_coil = "4-way valve defrost" if PUMP_TYPE == "AW" else "Circ. pump geothermal"
-        if defrost_coil in last_coils:
-            history_sensors["Defrost"] = 1 if last_coils.get(defrost_coil) else 0
-        
-        # Add aux heating element status if available
-        if "Heating element" in last_coils:
-            history_sensors["Aux heating"] = 1 if last_coils.get("Heating element") else 0
-        
-        if history_sensors:
-            save_history_sample(history_sensors)
-            sensor_list = ", ".join([
-                f"{k}={v}°C" if k not in ["Defrost", "Aux heating"] else f"{k}={'ON' if v else 'OFF'}" 
-                for k, v in history_sensors.items()
-            ])
-            print(f"📊 History sample: {sensor_list}")
-
-        # Persist daily cumulative meter snapshots for usage popup summaries
-        save_daily_usage_snapshot(last_inputs, last_writes, now)
-        last_history_sample = now
+    if history_recorder is not None:
+        history_recorder.record(last_inputs, last_writes, last_coils, now)
 
     # Final payload from cached values
     full_payload = {
@@ -1459,7 +875,8 @@ while not shutdown_requested.is_set():
         "write_registers": dict(sorted(last_writes.items()))
     }
     full_payload["sv_installed"] = int(last_writes.get("sv_installed", 0))
-    full_payload["open_request"] = _build_open_request_payload()
+    if SIDECAR_ENABLED:
+        full_payload["open_request"] = _build_open_request_payload()
     # Eksponér pumpid, pump_type, SW-versioner + install/service date i measurement payload
     if PUMP_TYPE:
         full_payload["pump_type"] = PUMP_TYPE
@@ -1484,10 +901,15 @@ while not shutdown_requested.is_set():
 
     # Only publish if payload changed
     if full_payload != last_published:
-        mqtt_client.publish("dvi/measurement", json.dumps(full_payload))
-        write_state_atomic(full_payload)
+        if mqtt_transport is not None:
+            mqtt_transport.publish(full_payload)
+        if SIDECAR_ENABLED:
+            write_state_atomic(full_payload)
         last_published = full_payload
 
     shutdown_requested.wait(1)
 
-history_store.close()
+if history_recorder is not None:
+    history_recorder.close()
+if mqtt_transport is not None:
+    mqtt_transport.close()

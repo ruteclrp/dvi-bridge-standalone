@@ -1,10 +1,12 @@
 import ast
 import importlib.util
 import io
+import json
 import os
 import stat
 import struct
 import tempfile
+import sys
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -18,6 +20,11 @@ from test_sv_f9 import load_definitions
 
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "bridge"))
+sys.path.insert(0, str(ROOT))
+import bridge_history
+import bridge_mqtt
+
 BRIDGE = ROOT / "bridge/bridge.py"
 spec = importlib.util.spec_from_file_location(
     "static_reader", ROOT / "bridge/read_static_values_modbustk.py"
@@ -151,7 +158,7 @@ class BridgeStaticFeatureTests(unittest.TestCase):
             and ast.unparse(node.test) in {
                 "now - last_fc04_update >= 17",
                 "now - last_misc_update >= 60",
-                "now - last_history_sample >= HISTORY_SAMPLE_INTERVAL",
+                "history_recorder is not None",
             }
         ]
         registers = next(
@@ -166,19 +173,23 @@ class BridgeStaticFeatureTests(unittest.TestCase):
                     ns = self.definitions()
                     read_input = Mock(return_value=100)
                     read_fc06 = Mock(return_value=25)
-                    history = Mock()
+                    history = bridge_history.BridgeHistory(
+                        Path("/unused"), Path("/unused"), pump_type=pump,
+                        sensor_labels=ns["filter_fc04_by_type"](pump, sv).values(),
+                    )
+                    history.store = Mock()
                     ns.update({
                         "PUMP_TYPE": pump, "SV_INSTALLED": sv, "CENTRAL_HEATING_CONFIG": 2,
                         "last_writes": {"central_heating_config": 2, "sv_installed": sv},
                         "last_inputs": {}, "last_coils": {}, "last_fc04_update": 0,
-                        "last_misc_update": 0, "last_history_sample": 0,
-                        "HISTORY_SAMPLE_INTERVAL": 15, "read_input": read_input,
-                        "read_via_fc06": read_fc06, "save_history_sample": history,
-                        "save_daily_usage_snapshot": Mock(),
+                        "last_misc_update": 0, "read_input": read_input,
+                        "read_via_fc06": read_fc06, "history_recorder": history,
                     })
                     for now in (60, 120):
                         ns["now"] = now
-                        with redirect_stdout(io.StringIO()):
+                        with redirect_stdout(io.StringIO()), patch.object(
+                            bridge_history, "save_daily_usage_snapshot"
+                        ):
                             exec(code, ns)
                     sensor_registers = {call.args[0] for call in read_input.call_args_list}
                     self.assertIn(7, sensor_registers)
@@ -193,40 +204,44 @@ class BridgeStaticFeatureTests(unittest.TestCase):
                     self.assertFalse(any(register >= 0x100 for register in polled))
                     self.assertEqual(ns["last_writes"]["central_heating_config"], 2)
                     self.assertEqual(ns["last_writes"]["sv_installed"], sv)
-                    self.assertEqual("SV F9" in history.call_args.args[0], sv == 1)
+                    self.assertEqual("SV F9" in history.store.sample.call_args.args[0], sv == 1)
 
     def test_discovery_removes_m6_select_and_inactive_sensors(self):
         for pump, sv in (("AW", 0), ("BW", 1)):
             with self.subTest(pump=pump, sv=sv):
-                ns = self.definitions({
-                    "publish_all_discovery", "coil_names_aw", "coil_names_bw",
-                    "filter_coils_by_type", "fc06_registers", "special_fc06",
-                    "mode_options", "command_map",
-                })
-                ns.update({"PUMP_TYPE": pump, "SV_INSTALLED": sv, "mqtt_client": Mock()})
-                for helper in ("sensor", "binary", "binary_template", "select", "number"):
-                    ns[f"publish_discovery_{helper}"] = Mock()
-                with redirect_stdout(io.StringIO()):
-                    ns["publish_all_discovery"]()
-                ns["mqtt_client"].publish.assert_any_call(
+                ns = self.definitions({"coil_names_aw", "coil_names_bw",
+                                       "filter_coils_by_type", "command_map"})
+                sensors = ns["filter_fc04_by_type"](pump, sv)
+                with patch.object(bridge_mqtt.mqtt, "Client") as client:
+                    transport = bridge_mqtt.MqttBridge(
+                        pump_type=pump, pump_id=None, sw_top=None, sw_bot=None,
+                        coils=ns["filter_coils_by_type"](pump), sensors=sensors,
+                        inactive_sensors=(set(ns["fc04_labels_aw"]) | set(ns["fc04_labels_bw"])
+                                          | {"sensor_9"}) - sensors.keys(),
+                        command_topics=ns["command_map"], on_command=Mock(), remote_access=True,
+                    )
+                    transport.publish_all_discovery()
+                client.return_value.publish.assert_any_call(
                     "homeassistant/select/dvi_fc06_central_heating_config/config", "", retain=True,
                 )
                 discovered = {
-                    call.kwargs["unique_id"]
-                    for call in ns["publish_discovery_sensor"].call_args_list
+                    json.loads(call.args[1])["unique_id"]
+                    for call in client.return_value.publish.call_args_list
+                    if call.args[1] and call.args[0].startswith("homeassistant/sensor/")
                 }
                 self.assertIn("dvi_static_central_heating_config", discovered)
                 self.assertEqual("dvi_fc04_sensor_9" in discovered, sv == 1)
                 self.assertEqual("dvi_fc04_sensor_6" in discovered, pump == "AW")
                 self.assertEqual("dvi_fc04_sensor_13" in discovered, pump == "BW")
                 for key in ({"sensor_9", "sensor_13", "sensor_14"} if pump == "AW" else {"sensor_6"}):
-                    ns["mqtt_client"].publish.assert_any_call(
+                    client.return_value.publish.assert_any_call(
                         f"homeassistant/sensor/dvi_fc04_{key}/config", "", retain=True,
                     )
                 self.assertNotIn("dvi/command/centralheatingconfig", ns["command_map"])
                 self.assertFalse(any(
-                    call.kwargs["name"] == "central_heating_config"
-                    for call in ns["publish_discovery_select"].call_args_list
+                    json.loads(call.args[1])["name"] == "central_heating_config"
+                    for call in client.return_value.publish.call_args_list
+                    if call.args[1] and call.args[0].startswith("homeassistant/select/")
                 ))
 
 

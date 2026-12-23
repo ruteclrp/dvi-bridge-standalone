@@ -217,17 +217,25 @@ class HistoryStoreTests(unittest.TestCase):
         script = """
 import ast, atexit, os, signal, sys, threading
 from pathlib import Path
-from history_store import HistoryStore
+from typing import Optional
+sys.path.insert(0, str(Path(sys.argv[2]).parent))
 STATE_PATH = str(Path(sys.argv[1]) / "state.json")
 SCRIPT_DIR = sys.argv[1]
+MQTT_ENABLED = False
+SIDECAR_ENABLED = True
+PUMP_TYPE = "AW"
+SV_INSTALLED = 0
+filter_fc04_by_type = lambda *_: {"sensor_7": "Outdoor"}
 tree = ast.parse(Path(sys.argv[2]).read_text())
-start = next(i for i, node in enumerate(tree.body)
-             if isinstance(node, ast.Assign)
-             and isinstance(node.targets[0], ast.Name)
-             and node.targets[0].id == "history_directory")
-end = next(i for i in range(start, len(tree.body)) if isinstance(tree.body[i], ast.While))
-exec(compile(ast.Module(body=tree.body[start:end], type_ignores=[]), "bridge.py", "exec"))
-history_store.sample({"Outdoor": 12}, timestamp=100)
+nodes = [node for node in tree.body
+         if (isinstance(node, ast.FunctionDef) and node.name == "start_optional_features")
+         or (isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)
+             and node.targets[0].id == "shutdown_requested")
+         or (isinstance(node, ast.Expr) and isinstance(node.value, ast.Call)
+             and ast.unparse(node.value.func) == "signal.signal")]
+exec(compile(ast.Module(body=nodes, type_ignores=[]), "bridge.py", "exec"))
+_, recorder = start_optional_features()
+recorder.store.sample({"Outdoor": 12}, timestamp=100)
 print("ready", flush=True)
 shutdown_requested.wait(10)
 """
@@ -246,6 +254,8 @@ shutdown_requested.wait(10)
             if process.poll() is None:
                 process.kill()
                 process.communicate(timeout=5)
+            process.stdout.close()
+            process.stderr.close()
 
 
 class HistoryAPITests(unittest.TestCase):

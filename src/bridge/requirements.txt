@@ -1,8 +1,2 @@
-minimalmodbus
-paho-mqtt
-python-dotenv
-modbus-tk
-pyserial
-flask
-requests
-websocket-client
+-r requirements-ha.txt
+-r requirements-sidecar.txt

@@ -12,8 +12,8 @@ if [ -z "$VERSION" ]; then
   echo ""
   echo "Examples:"
   echo "  ./install.sh v1.0.0 basic     - Install bridge only"
-  echo "  ./install.sh v1.0.0 sidecar   - Install bridge + sidecar web interface"
-  echo "  ./install.sh v1.0.0 complete  - Install all components (legacy)"
+  echo "  ./install.sh v1.0.0 sidecar   - Install standalone bridge + sidecar (no MQTT)"
+  echo "  ./install.sh v1.0.0 complete  - Install sidecar + HA/MQTT"
   exit 1
 fi
 
@@ -37,14 +37,8 @@ case "$MODE" in
     ;;
   
   sidecar)
-    echo "== Installing Bridge + Sidecar Web Interface =="
-    # Download bridge basic
-    BRIDGE_TAR="dvi-bridge-basic-$VERSION.rpi.tar.gz"
-    wget -q "https://raw.githubusercontent.com/$REPO/main/bridge_assets/$VERSION/$BRIDGE_TAR" -O "$BRIDGE_TAR"
+    echo "== Installing standalone bridge + sidecar (no MQTT) =="
     mkdir -p "$RELEASE_DIR"
-    tar xzf "$BRIDGE_TAR" -C "$RELEASE_DIR" --strip-components=1
-    
-    # Download sidecar
     SIDECAR_TAR="dvi-sidecar-$VERSION.rpi.tar.gz"
     wget -q "https://raw.githubusercontent.com/$REPO/main/bridge_assets/$VERSION/$SIDECAR_TAR" -O "$SIDECAR_TAR"
     tar xzf "$SIDECAR_TAR" -C "$RELEASE_DIR" --strip-components=1
@@ -107,43 +101,45 @@ EOF
   echo "Created $BASE/.env - Edit MQTT settings as needed"
 fi
 
-if ! grep -Eq '^[[:space:]]*(export[[:space:]]+)?DVI_HISTORY_DIR[[:space:]]*=' "$BASE/.env"; then
+if [ "$INSTALL_SIDECAR" = true ] && ! grep -Eq '^[[:space:]]*(export[[:space:]]+)?DVI_HISTORY_DIR[[:space:]]*=' "$BASE/.env"; then
   printf '\nDVI_HISTORY_DIR=%s/history\n' "$BASE" >> "$BASE/.env"
 fi
 
 echo "== Updating current symlink =="
 ln -sfn "$RELEASE_DIR" "$BASE/current"
 
-echo "== Installing cloudflared (for remote access) =="
-if ! command -v cloudflared &> /dev/null; then
-  ARCH=$(uname -m)
-  if [ "$ARCH" = "aarch64" ] || [ "$ARCH" = "arm64" ]; then
-    CLOUDFLARED_URL="https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-arm64"
-  elif [ "$ARCH" = "armv7l" ] || [ "$ARCH" = "armv6l" ]; then
-    CLOUDFLARED_URL="https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-arm"
+if [ "$INSTALL_SIDECAR" = true ]; then
+  echo "== Installing cloudflared (for remote access) =="
+  if ! command -v cloudflared &> /dev/null; then
+    ARCH=$(uname -m)
+    if [ "$ARCH" = "aarch64" ] || [ "$ARCH" = "arm64" ]; then
+      CLOUDFLARED_URL="https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-arm64"
+    elif [ "$ARCH" = "armv7l" ] || [ "$ARCH" = "armv6l" ]; then
+      CLOUDFLARED_URL="https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-arm"
+    else
+      CLOUDFLARED_URL="https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64"
+    fi
+
+    echo "  Downloading cloudflared for $ARCH..."
+    sudo wget -q "$CLOUDFLARED_URL" -O /usr/local/bin/cloudflared
+    sudo chmod +x /usr/local/bin/cloudflared
+    echo "✓ cloudflared installed"
   else
-    CLOUDFLARED_URL="https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64"
+    echo "✓ cloudflared already installed"
   fi
-  
-  echo "  Downloading cloudflared for $ARCH..."
-  sudo wget -q "$CLOUDFLARED_URL" -O /usr/local/bin/cloudflared
-  sudo chmod +x /usr/local/bin/cloudflared
-  echo "✓ cloudflared installed"
-else
-  echo "✓ cloudflared already installed"
-fi
 
-echo "== Setting up device registration =="
-sudo mkdir -p /etc/dvi-bridge
-sudo mkdir -p /etc/cloudflared
+  echo "== Setting up device registration =="
+  sudo mkdir -p /etc/dvi-bridge
+  sudo mkdir -p /etc/cloudflared
 
-# Copy .env if it exists in the release (with real credentials)
-if [ -f "$RELEASE_DIR/sidecar/.env" ]; then
-  sudo cp "$RELEASE_DIR/sidecar/.env" /etc/dvi-bridge/.env
-  echo "✓ Registration configuration copied"
-elif [ -f "$RELEASE_DIR/sidecar/.env.example" ]; then
-  sudo cp "$RELEASE_DIR/sidecar/.env.example" /etc/dvi-bridge/.env
-  echo "⚠️  Using .env.example - UPDATE /etc/dvi-bridge/.env with real credentials!"
+  # Copy .env if it exists in the release (with real credentials)
+  if [ -f "$RELEASE_DIR/sidecar/.env" ]; then
+    sudo cp "$RELEASE_DIR/sidecar/.env" /etc/dvi-bridge/.env
+    echo "✓ Registration configuration copied"
+  elif [ -f "$RELEASE_DIR/sidecar/.env.example" ]; then
+    sudo cp "$RELEASE_DIR/sidecar/.env.example" /etc/dvi-bridge/.env
+    echo "⚠️  Using .env.example - UPDATE /etc/dvi-bridge/.env with real credentials!"
+  fi
 fi
 
 echo "== Installing systemd services =="

@@ -11,11 +11,57 @@ The repository is designed so both parts can live in the same project (bridge + 
 
 ## A. Raspberry Pi Modbus‑MQTT Bridge
 
+### Runtime packages
+
+The Raspberry Pi releases share one Modbus bridge, with optional MQTT and history
+modules:
+
+| Installer mode | Runtime profile | Features |
+| --- | --- | --- |
+| `basic` | `ha` | Modbus, MQTT commands and HA discovery. HA records history; no local sensor history, usage snapshots, state/command files, web server or remote-access integration. |
+| `sidecar` | `sidecar` | Modbus, SQLite history, daily usage, standalone web UI and remote-access components. No MQTT broker or HA installation required. |
+| `complete` | `combined` | Both HA/MQTT and the standalone sidecar, history and remote-access components. |
+
+Each package is self-contained. Install only the chosen package, not the basic
+package followed by the sidecar package. Registration is still required to
+activate remote access in the sidecar and combined installations.
+
+`bridge_mqtt.py` owns MQTT connections, HA discovery and message delivery.
+`bridge_history.py` owns sampling and daily consumption recording, using
+`history_store.py` for SQLite persistence. The sidecar continues to exchange
+state and commands with the bridge through local files, independently of MQTT.
+Disabled modules are not imported or started.
+
+The packaged `PROFILE` file beside `bridge.py` selects the runtime. An explicit
+`--profile ha|sidecar|combined` argument overrides `DVI_BRIDGE_PROFILE` in the
+environment, which overrides that file. Without any selection, existing manual
+installations retain the combined behaviour. Only select profiles supported by
+the modules and dependencies installed from that package.
+
+For source installations, use `src/bridge/requirements-ha.txt`,
+`src/bridge/requirements-sidecar.txt`, or the existing full
+`src/bridge/requirements.txt`, respectively. Keep the matching runtime modules
+beside the bridge when updating manually; copying only `bridge.py` is no longer
+sufficient. Keep the shared `history_store.py` beside the bridge (or in its
+parent directory) for sidecar/combined installations.
+
+Build all three archives from a checkout with:
+
+```sh
+python3 script/build-rpi-packages.py v1.2.3
+```
+
+Archives are written to `release/`; the release workflow runs the same builder.
+The updater preserves the selected profile. Older installations with a sidecar
+and no `PROFILE` file upgrade to `combined` so MQTT is not unexpectedly disabled.
+The HA-only package intentionally stops local history recording; existing history
+files are not deleted.
+
 ### Prerequisites
 
 - Raspberry Pi OS Lite (64‑bit) – when you install, **set the default username to `dviha`** to match the paths and examples in this guide.
 - USB connection to DVI LV heatpump
-- MQTT broker (e.g. the Mosquitto broker add‑on in Home Assistant)
+- MQTT broker for the HA or combined profile (e.g. Mosquitto in Home Assistant)
 - Git + Python 3.9+ on the Pi
 
 ### 1. Install required packages on the Pi
@@ -204,7 +250,8 @@ modules. This source change does not deploy anything to the Pi.
 
 ### Sensor history and SD-card writes
 
-The bridge samples history every 15 seconds, but buffers samples in RAM and
+In the sidecar and combined profiles, the bridge samples history every 15 seconds,
+but buffers samples in RAM and
 commits them to `sensor_history.sqlite3` every five minutes in a background
 worker. It no longer rewrites the complete JSON history on every sample.
 SQLite uses WAL journaling with durable commits and periodic checkpoints.
@@ -214,8 +261,8 @@ and retried, and overflow is reported explicitly rather than blocking polling.
 The sidecar includes buffered samples through a local Unix socket, so charts
 do not wait for the next disk commit. If the bridge is stopped, charts show only
 committed data and the sidecar logs a warning. The history API format is unchanged.
-Update both bridge and sidecar together; release packages include the shared
-`history_store.py` module.
+Update both bridge and sidecar together; sidecar and combined release packages
+include `bridge_history.py` and the shared `history_store.py` module.
 
 History keeps full resolution for 48 hours, then the latest point in each
 minute bucket for 30 days. Hourly maintenance processes older history in small

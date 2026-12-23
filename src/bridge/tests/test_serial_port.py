@@ -16,17 +16,18 @@ class SerialPortTests(unittest.TestCase):
     def setUpClass(cls):
         path = BRIDGE_DIR / "bridge.py"
         tree = ast.parse(path.read_text())
-        start = next(
-            index for index, node in enumerate(tree.body)
-            if isinstance(node, ast.ImportFrom) and node.module == "history_store"
-        ) + 1
-        end = next(
-            index for index, node in enumerate(tree.body)
-            if isinstance(node, ast.Expr) and isinstance(node.value, ast.Call)
-            and ast.unparse(node.value.func) == "warnings.filterwarnings"
-        )
+        startup = [
+            node for node in tree.body
+            if (isinstance(node, ast.Expr) and isinstance(node.value, ast.Call)
+                and ast.unparse(node.value.func) == "load_dotenv")
+            or (isinstance(node, ast.Assign) and any(
+                isinstance(target, ast.Name) and target.id == "serial_port"
+                for target in node.targets
+            ))
+            or (isinstance(node, ast.If) and ast.unparse(node.test) == "serial_port")
+        ]
         cls.startup = compile(
-            ast.Module(body=tree.body[start:end], type_ignores=[]), str(path), "exec"
+            ast.Module(body=startup, type_ignores=[]), str(path), "exec"
         )
         instrument = next(
             node for node in tree.body

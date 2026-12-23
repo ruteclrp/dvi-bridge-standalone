@@ -43,7 +43,6 @@ export class DviHeatpumpCardEditor extends HTMLElement {
 			{ name: "vv_schedule", label: "VV schedule (vv_schedule)", selector: { entity: { domain: "select" } } },
 			{ name: "aux_heating", label: "Aux / electric heater mode (aux_heating)", selector: { entity: { domain: "select" } } },
 			{ name: "heatpump_state", label: "Heatpump state (heatpump_state)", selector: { entity: { domain: "select" } } },
-			{ name: "heating_config", label: "Heating configuration (heating_config)", selector: { entity: { domain: "select" } } },			
 			{ name: "vv_setpoint", label: "Warm water setpoint (vv_setpoint)", selector: { entity: { domain: ["number", "input_number"] } } },
 			{ name: "cv_curve_number", label: "Curve shift (cv_curve)", selector: { entity: { domain: "number" } } },
 			{ name: "curve_set_minus12_number", label: "Curve temp at -12°C (curve_set_12)", selector: { entity: { domain: "number" } } },
@@ -69,7 +68,15 @@ export class DviHeatpumpCardEditor extends HTMLElement {
 			{ name: "comp_icon", label: "Compressor state (comp_icon)", selector: { entity: { domain: "binary_sensor" } } },
 			{ name: "cv_pump_icon", label: "CV pump state (cv_pump_icon)", selector: { entity: { domain: "binary_sensor" } } },
 			{ name: "defrost_icon", label: "Defrost state (defrost_icon)", selector: { entity: { domain: "binary_sensor" } } },
+			{ name: "circ_pump_warm_side", label: "Warm-side circulation pump", selector: { entity: { domain: "binary_sensor" } } },
+			{ name: "three_way_shunt_vv_open_close", label: "Hot-water return valve", selector: { entity: { domain: "binary_sensor" } } },
+			{ name: "sv_installed", label: "SV installed", selector: { entity: { domain: "binary_sensor" } } },
+			{ name: "circ_pump_sv", label: "SV circulation pump", selector: { entity: { domain: "binary_sensor" } } },
+			{ name: "circ_pump_geothermal", label: "Geothermal circulation pump", selector: { entity: { domain: "binary_sensor" } } },
+			{ name: "liquid_injection_solenoid_valve", label: "Liquid injection valve", selector: { entity: { domain: "binary_sensor" } } },
 			{ name: "heating_element", label: "Heating element state (heating_element)", selector: { entity: { domain: "binary_sensor" } } },
+			{ name: "open_request_entity", label: "Open request (open_request_entity)", selector: { entity: { domain: "binary_sensor" } } },
+			{ name: "sumalarm", label: "Summary alarm (sumalarm)", selector: { entity: { domain: "binary_sensor" } } },
 		];
 	}
 
@@ -160,7 +167,6 @@ export class DviHeatpumpCardEditor extends HTMLElement {
 			vv_schedule: find("select", "vv_schedule"),
 			aux_heating: find("select", "aux_heating"),
 			heatpump_state: find("select", "heatpump_state"),
-			heating_config: find("select", "heating_config"),
 			vv_setpoint: find("number", "vv_setpoint") || find("input_number", "vv_setpoint"),
 			cv_curve_number: find("number", "cv_curve"),
 			curve_set_minus12_number: find("number", "curve_set_12"),
@@ -188,8 +194,18 @@ export class DviHeatpumpCardEditor extends HTMLElement {
 			heating_hours: find("sensor", "heating_hours"),
 			comp_icon: find("binary_sensor", "soft_starter_compressor"),
 			cv_pump_icon: find("binary_sensor", "circ_pump_cv"),
-			defrost_icon: find("binary_sensor", "4_way_valve_defrost"),
+			defrost_icon:
+				find("binary_sensor", "4_way_valve_defrost") ||
+				find("binary_sensor", "four_way_valve_defrost"),
+			circ_pump_warm_side: find("binary_sensor", "circ_pump_warm_side"),
+			three_way_shunt_vv_open_close: find("binary_sensor", "three_way_shunt_vv_open_close"),
+			sv_installed: find("binary_sensor", "sv_installed"),
+			circ_pump_sv: find("binary_sensor", "circ_pump_sv"),
+			circ_pump_geothermal: find("binary_sensor", "circ_pump_geothermal"),
+			liquid_injection_solenoid_valve: find("binary_sensor", "liquid_injection_solenoid_valve"),
 			heating_element: find("binary_sensor", "heating_element"),
+			open_request_entity: find("binary_sensor", "open_request"),
+			sumalarm: find("binary_sensor", "sum_alarm_failure") || find("binary_sensor", "sumalarm"),
 			
 		};
 
@@ -208,7 +224,6 @@ export class DviHeatpumpCardEditor extends HTMLElement {
 		const cv_entities = [
 			patch.cv_mode,
 			patch.cv_curve_number,			
-			patch.heating_config,
 			patch.cv_night,
 		].filter(Boolean);
 

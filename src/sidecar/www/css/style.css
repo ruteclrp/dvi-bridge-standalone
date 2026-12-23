@@ -8,7 +8,7 @@
   @media (prefers-color-scheme: dark) {
     :root {
       color-scheme: dark;
-      --sidecar-page-background: #111;
+      --sidecar-page-background: #1e1e1e;
       --sidecar-page-text: #eee;
       --primary-text-color: #eee;
     }

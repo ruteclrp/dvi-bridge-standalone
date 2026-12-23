@@ -180,6 +180,8 @@ The F9 temperature is published while SV is installed.
 The compressor and buffer-circulation pump are independent. AW defrost changes
 the refrigerant diagram, swaps the compressor temperature indicator positions,
 and stops the fan animation; each indicator retains its own sensor history.
+The AW defrost icon below the evaporator stays visible when idle, turns orange
+during defrost, and opens entity details when clicked.
 Outside defrost, the compressor signal is used as the fan proxy because there
 is no separate fan signal. BW source circulation follows the geothermal pump.
 Central-heating circulation follows the CV pump. The auxiliary heater symbol is shown in

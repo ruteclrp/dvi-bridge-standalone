@@ -45,8 +45,7 @@ ha-card {
 
 .diagram[data-diagram-pump] .diagram-base,
 .diagram[data-diagram-pump] .diagram-icon img,
-.diagram[data-diagram-pump] .icon-aux-gif,
-.diagram[data-diagram-pump] .icon-defrost {
+.diagram[data-diagram-pump] .icon-aux-gif {
 	opacity: 0 !important;
 }
 

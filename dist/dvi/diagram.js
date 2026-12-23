@@ -216,7 +216,7 @@ function setStyle(style, name, value) {
 	if (style.getPropertyValue(name) !== value) style.setProperty(name, value);
 }
 
-export function updateDiagramArtwork(diagram, states, config, imageBase, fallbackPumpType) {
+export function updateDiagramArtwork(diagram, states, config, imageBase, fallbackPumpType, darkMode = false) {
 	const { pumpType, layout, tiles, missing, defrost } = selectDiagramArtwork(
 		states,
 		config,
@@ -228,12 +228,15 @@ export function updateDiagramArtwork(diagram, states, config, imageBase, fallbac
 		: "";
 	setStyle(diagram.style, "aspect-ratio", `${layout.width} / ${DIAGRAM_HEIGHT}`);
 
-	const imageSignature = tiles.map((item) => item.path).join("|");
+	const imagePaths = tiles.map((item) =>
+		darkMode ? item.path.replace("diagram/", "diagram-dark/") : item.path,
+	);
+	const imageSignature = imagePaths.join("|");
 	if (diagram.dataset.diagramImages !== imageSignature) {
 		setStyle(
 			diagram.style,
 			"background-image",
-			tiles.map((item) => `url("${imageBase}${item.path}")`).join(", "),
+			imagePaths.map((path) => `url("${imageBase}${path}")`).join(", "),
 		);
 		diagram.dataset.diagramImages = imageSignature;
 	}
@@ -250,7 +253,7 @@ export function updateDiagramArtwork(diagram, states, config, imageBase, fallbac
 		).join(", "),
 	);
 	setStyle(diagram.style, "background-repeat", "no-repeat");
-	setStyle(diagram.style, "background-color", "white");
+	setStyle(diagram.style, "background-color", "var(--dvi-diagram-background, white)");
 
 	const positions = {
 		outdoor: 71.5,
@@ -381,7 +384,7 @@ export function buildDiagramView({ hass, config, pumpType }) {
 				chipIconColor = "var(--warning-color, #fdd835)";
 				auxDiagramIconHtml = `<div class="diagram-icon icon-aux-gif" data-icon-key="aux"></div>`;
 			} else if (auxNorm === "automatic") {
-				chipIconColor = "var(--chip-active-text, var(--primary-text-color))";
+				chipIconColor = "inherit";
 				auxDiagramIconHtml = `<div class="diagram-icon icon-aux-gif" data-icon-key="aux"></div>`;
 			} else {
 				// fallback keep disabled color

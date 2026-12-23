@@ -2,6 +2,7 @@
   const origAttachShadow = Element.prototype.attachShadow;
   Element.prototype.attachShadow = function (init) {
     const root = origAttachShadow.call(this, init);
+    if (this.localName === "dvi-heatpump-card") return root;
     const style = document.createElement("style");
     style.textContent = `
       :host {

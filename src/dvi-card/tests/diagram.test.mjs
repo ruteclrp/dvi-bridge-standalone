@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { buildDiagramView, selectDiagramArtwork, updateDiagramArtwork } from "../dvi/diagram.js";
 
@@ -146,7 +147,11 @@ test("entity lookup supports device-prefixed HA entity IDs without explicit mapp
 test("AW and BW diagrams use image-free interaction targets even when pumps are off", () => {
 	for (const pumpType of ["AW", "BW"]) {
 		const values = states({ "sensor.pump_type": pumpType, "select.aux_heating": "Automatic" });
-		const view = buildDiagramView({ hass: { states: values }, config, pumpType });
+		const view = buildDiagramView({
+			hass: { states: values },
+			config: { ...config, aux_entities: ["select.aux_heating"] },
+			pumpType,
+		});
 
 		assert.doesNotMatch(view.diagramHtml, /<img\b/);
 		assert.match(view.diagramHtml, /class="diagram-icon icon-hp-loop" data-icon-key="comp"/);
@@ -154,6 +159,7 @@ test("AW and BW diagrams use image-free interaction targets even when pumps are 
 		assert.match(view.diagramHtml, /class="diagram-icon icon-cv-pump" data-icon-key="cvPump"/);
 		assert.match(view.diagramHtml, /class="diagram-icon icon-cv-flow" data-icon-key="cvPump"/);
 		assert.match(view.diagramHtml, /class="diagram-icon icon-aux-gif" data-icon-key="aux"/);
+		assert.match(view.chipsHtml, /class="icon-aux chip-icon"\s+style="color:inherit;"/);
 	}
 });
 
@@ -177,5 +183,74 @@ test("artwork positions interaction targets on the matching AW and BW tiles", ()
 		assert.equal(properties.get("--diagram-a5-width"), percent(174));
 		assert.equal(properties.get("--diagram-a3-left"), percent(a3Left));
 		assert.equal(properties.get("--diagram-a7-left"), percent(a7Left));
+	}
+});
+
+test("theme switches replace every tile without resetting unchanged animations or layout", () => {
+	for (const pumpType of ["AW", "BW"]) {
+		const properties = new Map();
+		let imageWrites = 0;
+		const diagram = {
+			dataset: {},
+			style: {
+				getPropertyValue: (key) => properties.get(key) || "",
+				setProperty: (key, value) => {
+					properties.set(key, value);
+					if (key === "background-image") imageWrites++;
+				},
+			},
+		};
+		const values = states({
+			"sensor.pump_type": pumpType,
+			"binary_sensor.soft_starter_compressor": "on",
+			"binary_sensor.sv_installed": "on",
+			"binary_sensor.circ_pump_sv": "on",
+		});
+		const update = (darkMode) =>
+			updateDiagramArtwork(diagram, values, config, "/dvi/", pumpType, darkMode);
+		update(false);
+		const lightImages = properties.get("background-image");
+		const positions = properties.get("background-position");
+		update(true);
+		assert.equal(properties.get("background-image"), lightImages.replaceAll("/diagram/", "/diagram-dark/"));
+		assert.equal(properties.get("background-position"), positions);
+		update(true);
+		assert.equal(imageWrites, 2);
+		for (const { path, width, height } of selectDiagramArtwork(values, config).tiles) {
+			const darkPath = path.replace("diagram/", "diagram-dark/");
+			const file = readFileSync(new URL(`../dvi/${darkPath}`, import.meta.url));
+			assert.deepEqual([file.readUInt16LE(6), file.readUInt16LE(8)], [width, height], darkPath);
+		}
+		update(false);
+		assert.equal(properties.get("background-image"), lightImages);
+		assert.equal(imageWrites, 3);
+	}
+});
+
+test("card follows HA theme changes even when all sensor states are unchanged", async () => {
+	const previousHTMLElement = globalThis.HTMLElement;
+	const previousCustomElements = globalThis.customElements;
+	const previousWindow = globalThis.window;
+	let Card;
+	globalThis.HTMLElement = class { constructor() { this.dataset = {}; } };
+	globalThis.window = {};
+	globalThis.customElements = {
+		get: () => undefined,
+		define: (name, element) => { if (name === "dvi-heatpump-card") Card = element; },
+	};
+	try {
+		await import("../dvi-heatpump-card.js");
+		const card = new Card();
+		const themes = [];
+		card._renderDiagram = () => themes.push(card.dataset.theme);
+		const values = states();
+		card.hass = { states: values, themes: { darkMode: false } };
+		card.hass = { states: values, themes: { darkMode: true } };
+		card.hass = { states: values, themes: { darkMode: false } };
+		assert.deepEqual(themes, ["light", "dark", "light"]);
+	} finally {
+		globalThis.HTMLElement = previousHTMLElement;
+		globalThis.customElements = previousCustomElements;
+		globalThis.window = previousWindow;
 	}
 });

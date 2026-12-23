@@ -85,6 +85,7 @@ class DviHeatpumpCard extends HTMLElement {
 
 	set hass(hass) {
 		this._hass = hass;
+		this.dataset.theme = hass.themes?.darkMode ? "dark" : "light";
 		// Check for pump type updates from HA entity
 		if (this._config && this._config.pump_type) {
 			const pumpTypeEntity = hass.states[this._config.pump_type];
@@ -116,6 +117,7 @@ class DviHeatpumpCard extends HTMLElement {
 			this._config,
 			DviHeatpumpCard.imageBase,
 			this._pumpType,
+			this._hass.themes?.darkMode === true,
 		);
 		syncMarkup(modeChipsBar, view.chipsHtml);
 		bindHistoryHooks(diagram, view.stateEntityMap, this);

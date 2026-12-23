@@ -253,6 +253,14 @@ rsync -a --delete --exclude='.DS_Store' --exclude='/tests/' src/dvi-card/ src/si
 ```
 
 The release workflow checks that the two copies match before packaging.
+The shared diagram follows Home Assistant's light/dark theme, including changes
+while the card is open. The standalone sidecar uses its existing dark theme.
+Dark GIF tiles use a charcoal background and light-grey neutral details. Saturated
+pipe colours are retained; white-blended colour shading is darkened to avoid pale
+edges. Animation data and original light tiles are unchanged.
+After editing the light GIFs, regenerate their dark palettes with
+`python3 script/build-dark-diagrams.py`, then sync the sidecar copy as above.
+This generator uses only the Python standard library and does not re-encode GIFs.
 When SV is installed, the AW and BW diagrams display the solar collector and
 animate it while the SV circulation pump (RE6) runs.
 The F9 temperature is published while SV is installed.

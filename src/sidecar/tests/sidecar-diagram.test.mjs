@@ -2,6 +2,24 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { selectDiagramArtwork, updateDiagramArtwork } from "../www/dvi-card/dvi/diagram.js";
+import { HassAdapter } from "../www/hass-adapter.js";
+
+test("sidecar starts in the device's light or dark mode rather than forcing dark", () => {
+  const previousWindow = globalThis.window;
+  try {
+    for (const darkMode of [false, true]) {
+      globalThis.window = {
+        matchMedia: query => {
+          assert.equal(query, "(prefers-color-scheme: dark)");
+          return { matches: darkMode };
+        },
+      };
+      assert.equal(new HassAdapter().themes.darkMode, darkMode);
+    }
+  } finally {
+    globalThis.window = previousWindow;
+  }
+});
 
 const config = {
   pump_type: "sensor.pump_type",

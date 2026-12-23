@@ -1,7 +1,23 @@
+  :root {
+    color-scheme: light;
+    --sidecar-page-background: #fafafa;
+    --sidecar-page-text: #111;
+    --primary-text-color: #111;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --sidecar-page-background: #111;
+      --sidecar-page-text: #eee;
+      --primary-text-color: #eee;
+    }
+  }
+
   body {
     font-family: "Roboto", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
-    color: #eee;
-    background: #111;
+    color: var(--sidecar-page-text);
+    background: var(--sidecar-page-background);
     margin: 0;
   }
 
@@ -33,6 +49,9 @@
   }
 
   .modal-content {
+    color: #eee;
+    color-scheme: dark;
+    --primary-text-color: #eee;
     background: #1e1e1e;
     border-radius: 8px;
     max-width: 90vw;

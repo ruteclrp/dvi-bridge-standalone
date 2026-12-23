@@ -1,7 +1,7 @@
 export class HassAdapter {
   constructor() {
     this.states = {};
-    this.themes = { darkMode: true };
+    this.themes = { darkMode: window.matchMedia("(prefers-color-scheme: dark)").matches };
     this.popupCallback = null; // Will be set by index.html
   }
 

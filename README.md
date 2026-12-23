@@ -254,7 +254,9 @@ rsync -a --delete --exclude='.DS_Store' --exclude='/tests/' src/dvi-card/ src/si
 
 The release workflow checks that the two copies match before packaging.
 The shared diagram follows Home Assistant's light/dark theme, including changes
-while the card is open. The standalone sidecar uses its existing dark theme.
+while the card is open. The standalone sidecar follows the device/browser's
+light/dark preference: its page background and diagram update together without
+a reload. Existing detail/history dialogs retain their dark styling.
 Dark GIF tiles use a charcoal background and light-grey neutral details. Saturated
 pipe colours are retained; white-blended colour shading is darkened to avoid pale
 edges. Animation data and original light tiles are unchanged.

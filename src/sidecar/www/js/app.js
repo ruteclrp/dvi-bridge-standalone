@@ -98,6 +98,16 @@ window.addEventListener("DOMContentLoaded", async () => {
   const refreshDiagramInteractions = overrideTempSensorClicks(card, hass);
   if (usageAvailable) ensureUsageChip(card, hass);
 
+  const colorScheme = window.matchMedia("(prefers-color-scheme: dark)");
+  const updateTheme = () => {
+    hass.themes = { darkMode: colorScheme.matches };
+    card.hass = hass;
+    refreshDiagramInteractions?.();
+    if (usageAvailable) ensureUsageChip(card, hass);
+  };
+  colorScheme.addEventListener("change", updateTheme);
+  updateTheme();
+
   const chartInterval = setInterval(() => {
     if (window.Chart && !window.Chart._darkModePatched) {
       applyChartDarkMode();
@@ -113,6 +123,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   }, 2000);
 
   window.addEventListener("beforeunload", closeOpenSession);
+  window.addEventListener("beforeunload", () => colorScheme.removeEventListener("change", updateTheme));
 });
 
 function closeOpenSession() {

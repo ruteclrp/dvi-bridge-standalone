@@ -5,7 +5,7 @@ This document describes both:
 1. **DVI Modbus‑MQTT bridge** for Raspberry Pi (talks Modbus RTU with the heatpump and publishes data via MQTT with Home Assistant auto‑discovery).
 2. **DVI LV Heatpump Lovelace card** – a custom frontend card that visualises the heatpump diagram, modes and temperatures and lets you change key settings directly from Home Assistant.
 
-The repository is designed so both parts can live in the same project (bridge + card) and be distributed via HACS as a frontend card.
+The repository is designed so both parts can live in the same project (bridge + card) and be distributed via Home Assistant Marketplace as a frontend card.
 
 ---
 
@@ -56,6 +56,39 @@ The updater preserves the selected profile. Older installations with a sidecar
 and no `PROFILE` file upgrade to `combined` so MQTT is not unexpectedly disabled.
 The HA-only package intentionally stops local history recording; existing history
 files are not deleted.
+
+### Publishing a beta or stable release on GitHub
+
+1. Commit and push all source changes to the default branch (`main`), including
+   the workflow and release-helper scripts.
+2. Open **Actions > Build & Release DVI Packages > Run workflow** on GitHub.
+3. Select `main`, enter an unused version such as `v8.0.0-beta-2`, and run it.
+   Do not create the tag or GitHub release manually first.
+4. Wait for both jobs, **prepare-release** and **build-release**, to succeed.
+5. In Home Assistant Marketplace, enable beta/prerelease versions for the card
+   and download the new version. Hard-refresh the browser or reopen the HA app.
+
+The preparation job copies the complete card, its JavaScript modules, CSS and
+diagram assets into `dist/`, writes `dist/VERSION`, and commits the result.
+Only then does it create the version tag. The branch update and tag are pushed
+atomically, so a rejected branch push cannot publish a tag with stale assets.
+Actions must be allowed to push to the default branch and create tags.
+
+The build job checks out that exact tag, verifies that `dist/` matches its card
+source and version, builds all three Raspberry Pi packages plus the installer
+archive, stores those archives under `bridge_assets/<version>/`, and publishes
+the GitHub release. Versions containing `beta`, `alpha`, `pre` or `rc` are marked
+as prereleases. The tagged card stays unchanged by the later archive commit.
+
+For `v8.0.0-beta-2`, check the **tagged** `dist/VERSION`: it must say
+`v8.0.0-beta-2`, not `v7.00`. Marketplace installs the selected tag, not the
+latest files on `main`. Existing release tags must not be moved or reused.
+Deleting and reinstalling a card cannot repair an already-stale release.
+
+Tag-push builds remain supported, but reject tags whose card distribution is
+outdated or incomplete. Prefer **Run workflow**, which prepares the tag safely.
+If preparation succeeded and a later build job fails, use **Re-run failed jobs**
+rather than starting another release with the same version.
 
 ### Prerequisites
 
@@ -398,14 +431,14 @@ As long as MQTT discovery is enabled in Home Assistant, all entities will appear
 
 The **DVI Heatpump card** provides a full visual diagram of your AW or BW heatpump, live temperatures, compressor/pump status, mode controls, animated overlays, and popup panels for detailed settings.
 
-It is fully compatible with HACS and includes a visual configuration editor.
+It is fully compatible with Home Assistant Marketplace and includes a visual configuration editor.
 
 ---
 
-## 🔧 Install via HACS
+## 🔧 Install via Marketplace
 
-### 1. Open HACS  
-Home Assistant → **HACS** → *Frontend* → ⋮ (menu) → **Custom repositories**
+### 1. Open Marketplace
+In Home Assistant Marketplace, open **Custom repositories**.
 
 ### 2. Add the repository  
 - **URL:**  
@@ -415,12 +448,12 @@ Home Assistant → **HACS** → *Frontend* → ⋮ (menu) → **Custom repositor
 Click **Add**.
 
 ### 3. Install the card  
-Go to **HACS → Frontend**, find:
+In Marketplace, find:
 
 **“DVI LV Heatpump Card”**
 
 Click **Download**.  
-HACS installs everything automatically into:
+Marketplace installs everything automatically into:
 
 ```
 /config/www/community/dvi-bridge-standalone/
@@ -467,7 +500,8 @@ If you prefer full control, you can still override or manually edit any field in
 ## 📘 Requirements
 
 ### Optional (recommended)
-**browser_mod** (installed from HACS)  
+**browser_mod** (installed from Marketplace)
+
 Enables beautiful popup panels when clicking the top mode chips.
 
 Add to configuration if required:
@@ -494,7 +528,7 @@ browser_mod:
   - CV night mode (Timer / Day / Night)  
   - AUX modes (Off / Auto / On)  
   - VV setpoint ±1°C  
-- Fully HACS‑compatible asset loading (JS + images auto‑loaded)
+- Fully Marketplace-compatible asset loading (JS + images auto-loaded)
 
 ---
 

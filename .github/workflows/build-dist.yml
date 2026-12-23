@@ -1,6 +1,12 @@
 name: Build & Release DVI Packages
 
 on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "New release version, for example v8.0.0-beta-2"
+        required: true
+        type: string
   push:
     tags:
       - "v*"
@@ -8,10 +14,49 @@ on:
 permissions:
   contents: write
 
-jobs:
-  build-release:
-    runs-on: ubuntu-latest
+concurrency:
+  group: dvi-release
+  cancel-in-progress: false
 
+jobs:
+  prepare-release:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.prepare.outputs.version }}
+    steps:
+      - name: Checkout default branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+
+      - name: Test release preparation
+        run: python3 -m unittest discover -s script/tests -p 'test_*.py'
+
+      - name: Verify sidecar card copy before tagging
+        run: diff -qr --exclude=.DS_Store --exclude=tests src/dvi-card src/sidecar/www/dvi-card
+
+      - name: Commit Marketplace assets before creating the tag
+        id: prepare
+        env:
+          VERSION: ${{ inputs.version }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]; then
+            echo "::error::Run this workflow from the default branch: $DEFAULT_BRANCH"
+            exit 1
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          python3 script/prepare-release.py -- "$VERSION"
+          printf 'version=%s\n' "$VERSION" >> "$GITHUB_OUTPUT"
+
+  # GITHUB_TOKEN tag pushes do not start another workflow; build in this run.
+  build-release:
+    needs: prepare-release
+    if: ${{ always() && !cancelled() && (github.event_name == 'push' || needs.prepare-release.result == 'success') }}
+    runs-on: ubuntu-latest
     steps:
       # -----------------------------
       # 1. Checkout
@@ -19,88 +64,32 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', needs.prepare-release.outputs.version) || github.ref }}
           fetch-depth: 0
 
       # -----------------------------
       # 2. Extract version from tag
       # -----------------------------
-      - name: Get version from tag
+      - name: Resolve release version and branch
         id: version
+        env:
+          VERSION: ${{ needs.prepare-release.outputs.version || github.ref_name }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
-          VERSION="${GITHUB_REF#refs/tags/}"
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
-          
-          # Get the branch name that the tag was created from
-          BRANCH=$(git branch -r --contains $GITHUB_SHA | grep -v HEAD | sed 's/.*origin\///' | head -1)
-          if [ -z "$BRANCH" ]; then
-            BRANCH="main"
+          if ! git merge-base --is-ancestor HEAD "origin/$DEFAULT_BRANCH"; then
+            echo "::error::Release tags must point to a commit on $DEFAULT_BRANCH"
+            exit 1
           fi
-          echo "branch=$BRANCH" >> $GITHUB_OUTPUT
-          echo "Branch: $BRANCH"
+          printf 'version=%s\n' "$VERSION" >> "$GITHUB_OUTPUT"
+          printf 'branch=%s\n' "$DEFAULT_BRANCH" >> "$GITHUB_OUTPUT"
 
       # -----------------------------
-      # 3. Build HACS Card Package (dist/)
+      # 3. Verify the Marketplace card in the immutable release snapshot
       # -----------------------------
-      - name: Build HACS Card Package
-        run: |
-          echo "Building dist/ package..."
-          echo "Version: ${{ steps.version.outputs.version }}"
-
-      - name: Commit dist folder to repository
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          
-          # Get the branch name from the earlier step
-          BRANCH="${{ steps.version.outputs.branch }}"
-          echo "Committing to branch: $BRANCH"
-          
-          # Fetch and checkout the source branch
-          git fetch origin $BRANCH
-          git checkout $BRANCH
-          
-          # COMPLETELY REMOVE old dist folder from repository
-          git rm -rf dist/ || true
-          
-          # Ensure ONLY dist folder exists (no release artifacts)
-          rm -rf release/ sidecar/ *.tar.gz
-          
-          # NOW build dist/ on the branch
-          rm -rf dist
-          mkdir -p dist
-          
-          # Copy card structure exactly as-is from src
-          cp src/dvi-card/dvi-heatpump-card.js dist/
-          cp -r src/dvi-card/dvi dist/
-          
-          # Update VERSION file in dist/
-          echo "${{ steps.version.outputs.version }}" > dist/VERSION
-          
-          echo "== Contents of newly built dist =="
-          ls -la dist/
-          echo "== dvi folder contents =="
-          ls -la dist/dvi/ || echo "ERROR: dvi folder missing!"
-          
-          # Force add all files in dist recursively
-          git add -f dist/
-          
-          echo "== Git status after add =="
-          git status
-          
-          # Commit if there are changes
-          if ! git diff --staged --quiet || ! git diff --quiet; then
-            git commit -m "Build dist for ${{ steps.version.outputs.version }}"
-            
-            echo "== Files in commit =="
-            git diff --name-only HEAD~1 HEAD
-            
-            git push origin $BRANCH
-          else
-            echo "No changes to commit"
-          fi
-          
-          # Go back to tag for release creation
-          git checkout ${GITHUB_REF#refs/tags/}
+      - name: Reject stale or incomplete Marketplace assets
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: python3 script/prepare-release.py --check -- "$VERSION"
 
       # -----------------------------
       # 4. Build Raspberry Pi packages
@@ -110,12 +99,16 @@ jobs:
           diff -qr --exclude=.DS_Store --exclude=tests src/dvi-card src/sidecar/www/dvi-card
 
       - name: Build HA, sidecar and combined packages
-        run: python3 script/build-rpi-packages.py "${{ steps.version.outputs.version }}"
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: python3 script/build-rpi-packages.py "$VERSION"
 
       # -----------------------------
       # 7. Build Installation Scripts Package
       # -----------------------------
       - name: Build Installation Scripts Package
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           mkdir -p release/installation-scripts
           
@@ -129,7 +122,7 @@ jobs:
           cp LICENSE release/installation-scripts/ || true
           
           # Package it
-          tar czf release/dvi-installation-scripts-${{ steps.version.outputs.version }}.rpi.tar.gz -C release installation-scripts
+          tar czf "release/dvi-installation-scripts-$VERSION.rpi.tar.gz" -C release installation-scripts
           
           echo "== Installation scripts package =="
           find release/installation-scripts -type f -print
@@ -138,21 +131,25 @@ jobs:
       # 8. Commit RPi packages to bridge_assets folder
       # -----------------------------
       - name: Store RPi Packages in Repository
+        env:
+          BRANCH: ${{ steps.version.outputs.branch }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          BRANCH="${{ steps.version.outputs.branch }}"
-          VERSION="${{ steps.version.outputs.version }}"
-          
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
           # Switch to the branch
-          git checkout $BRANCH
+          git checkout "$BRANCH"
+          git pull --ff-only origin "$BRANCH"
           
           # Create versioned folder for RPi packages
-          mkdir -p bridge_assets/$VERSION
+          mkdir -p "bridge_assets/$VERSION"
           
           # Copy tarballs to versioned folder
-          cp release/*.rpi.tar.gz bridge_assets/$VERSION/
+          cp release/*.rpi.tar.gz "bridge_assets/$VERSION/"
           
           # Create README for this version
-          cat > bridge_assets/$VERSION/README.md << EOF
+          cat > "bridge_assets/$VERSION/README.md" << EOF
           # DVI Bridge Packages - $VERSION
           
           ## Available Packages
@@ -172,21 +169,21 @@ jobs:
           EOF
           
           # Add to git
-          git add bridge_assets/$VERSION/
+          git add -- "bridge_assets/$VERSION/"
           
           # Commit if there are changes
           if ! git diff --staged --quiet; then
-            git commit -m "Add RPi packages for $VERSION"
-            git push origin $BRANCH
+            git commit -m "Add RPi packages for $VERSION" -m "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
+            git push origin "$BRANCH"
           else
             echo "No new packages to commit"
           fi
           
           # Go back to tag for release creation
-          git checkout ${GITHUB_REF#refs/tags/}
+          git checkout --detach "refs/tags/$VERSION"
       
       # -----------------------------
-      # 9. Publish GitHub Release (no files attached - HACS needs clean releases)
+      # 9. Publish GitHub Release; Marketplace reads the tagged dist folder
       # -----------------------------
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v1
@@ -198,9 +195,10 @@ jobs:
           body: |
             ## Installation Instructions
             
-            ### For Home Assistant (HACS)
-            The HACS card is distributed via the repository's `dist/` folder.
-            Add this repository in HACS (Category: Dashboard) and it will automatically fetch the card.
+            ### For Home Assistant Marketplace
+            The card is distributed via the `dist/` folder in this exact release tag.
+            Add this repository in Marketplace (Category: Dashboard) and select this version.
+            For beta releases, enable prerelease versions in Marketplace.
             
             ### For Raspberry Pi Bridge
             

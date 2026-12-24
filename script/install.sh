@@ -145,7 +145,14 @@ fi
 echo "== Installing systemd services =="
 if [ "$INSTALL_BRIDGE" = true ]; then
   if [ -f "$RELEASE_DIR/systemd/bridge.service.example" ]; then
-    sudo cp "$RELEASE_DIR/systemd/bridge.service.example" "/etc/systemd/system/bridge.service"
+    sed \
+      -e "s|/home/<user>/dvi-bridge-standalone/.venv/bin/python|$BASE/venv/bin/python|" \
+      -e "s|/home/<user>/dvi-bridge-standalone/bridge.py|$BASE/current/bridge.py|" \
+      -e "s|/home/<user>/dvi-bridge-standalone/.env|$BASE/.env|" \
+      -e "s|/home/<user>/dvi-bridge-standalone|$BASE/current|" \
+      "$RELEASE_DIR/systemd/bridge.service.example" > /tmp/bridge.service
+    sudo cp /tmp/bridge.service "/etc/systemd/system/bridge.service"
+    rm -f /tmp/bridge.service
     sudo systemctl daemon-reload
     sudo systemctl enable bridge.service
     sudo systemctl start bridge.service
@@ -155,7 +162,15 @@ fi
 
 if [ "$INSTALL_SIDECAR" = true ]; then
   if [ -f "$RELEASE_DIR/systemd/webbridge.service.example" ]; then
-    sudo cp "$RELEASE_DIR/systemd/webbridge.service.example" "/etc/systemd/system/webbridge.service"
+    sed \
+      -e "s|/home/<user>/dvi-bridge-standalone/.venv/bin/python|$BASE/venv/bin/python|" \
+      -e "s|/home/<user>/dvi-bridge-standalone/sidecar/webbridge.py|$BASE/current/sidecar/webbridge.py|" \
+      -e "s|/home/<user>/dvi-bridge-standalone/sidecar|$BASE/current/sidecar|" \
+      -e "s|/home/<user>/dvi-bridge-standalone/.env|$BASE/.env|" \
+      -e "s|/home/<user>/dvi-bridge-standalone|$BASE/current|" \
+      "$RELEASE_DIR/systemd/webbridge.service.example" > /tmp/webbridge.service
+    sudo cp /tmp/webbridge.service "/etc/systemd/system/webbridge.service"
+    rm -f /tmp/webbridge.service
     sudo systemctl daemon-reload
     sudo systemctl enable webbridge.service
     sudo systemctl start webbridge.service

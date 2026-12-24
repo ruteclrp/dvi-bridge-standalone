@@ -190,7 +190,11 @@ echo "1. Update backend and Access settings in /etc/dvi-bridge/.env"
 echo "   sudo nano /etc/dvi-bridge/.env"
 echo ""
 echo "2. Register this device with the backend:"
-echo "   sudo /home/dviha/dvi-bridge/venv/bin/python /home/dviha/dvi-bridge/sidecar/registration.py"
+if [ -n "$REPO_SIDECAR_DIR" ] && [ -f "$REPO_SIDECAR_DIR/registration.py" ]; then
+    echo "   sudo $RUNTIME_ROOT/venv/bin/python $REPO_SIDECAR_DIR/registration.py"
+else
+    echo "   sudo $RUNTIME_ROOT/venv/bin/python <sidecar>/registration.py"
+fi
 echo ""
 echo "3. Enable startup sequence (tunnels + readiness gate + timers):"
 echo "   sudo systemctl enable dvi-tunnel device-channel dvi-tunnels-ready"

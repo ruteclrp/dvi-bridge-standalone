@@ -93,57 +93,64 @@ rather than starting another release with the same version.
 ### Prerequisites
 
 - Raspberry Pi OS Lite (64‑bit) – when you install, **set the default username to `dviha`** to match the paths and examples in this guide.
-- USB connection to DVI LV heatpump
+- USB connection to DVI AW (LV) or BW (JV) heatpump
 - MQTT broker for the HA or combined profile (e.g. Mosquitto in Home Assistant)
-- Git + Python 3.9+ on the Pi
+- Python 3.9+ and `wget`/`curl` on the Pi
 
 ### 1. Install required packages on the Pi
 
 ```bash
 sudo apt update
 sudo apt upgrade -y
-sudo apt install -y git python3 python3-pip python3-venv
+sudo apt install -y wget curl python3 python3-pip python3-venv
 ```
 
-### 2. Clone the repository
+### 2. Download a matching release and the installation scripts
+
+Choose the release from the
+[GitHub Releases](https://github.com/ruteclrp/dvi-bridge-standalone/releases)
+page. Download `dvi-installation-scripts-<version>.rpi.tar.gz`, then extract and
+run the installer:
 
 ```bash
-cd /home/dviha
-git clone https://github.com/ruteclrp/dvi-bridge-standalone.git
-cd dvi-bridge-standalone
+cd /tmp
+wget -O dvi-installation-scripts-vX.Y.Z.rpi.tar.gz \
+  https://github.com/ruteclrp/dvi-bridge-standalone/releases/download/vX.Y.Z/dvi-installation-scripts-vX.Y.Z.rpi.tar.gz
+tar xzf dvi-installation-scripts-vX.Y.Z.rpi.tar.gz
+cd installation-scripts
+./install.sh vX.Y.Z basic
 ```
 
-### 3. Create the Python virtual environment
+Choose the installer mode that matches the desired runtime:
+
+| Mode | Runtime profile | Use it for |
+| --- | --- | --- |
+| `basic` | `ha` | MQTT and Home Assistant discovery only |
+| `sidecar` | `sidecar` | Standalone web UI, local history and remote access without MQTT |
+| `complete` | `combined` | Home Assistant/MQTT plus the standalone web UI, history and remote access |
+
+Install only one mode; do not run the basic package first and then add a
+sidecar package. Replace `basic` in the command with `sidecar` or `complete`
+when needed.
+
+The installer creates `/home/dviha/dvi-bridge/venv`, extracts the selected
+release, sets `/home/dviha/dvi-bridge/current`, creates a persistent `.env`,
+and installs and starts the required systemd services.
+
+### 3. Configure the bridge environment
+
+Edit the persistent environment file:
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
-pip install --upgrade pip
-pip install -r requirements.txt
+nano /home/dviha/dvi-bridge/.env
 ```
 
-### 4. Configure the bridge environment
-
-Copy the example environment file and edit it with your broker and device settings:
-
-```bash
-cp .env.example .env
-nano .env
-```
-
-Example `.env`:
+For the `basic` and `complete` modes, set the broker and authentication values:
 
   MQTT_HOST=192.168.x.xxx
   MQTT_PORT=1883
-
-  # Optional: only set these if your MQTT broker requires authentication.
-  # If left empty, the bridge will connect without username/password.
   MQTT_USER=
   MQTT_PASS=
-
-  # Optional: replace with your specific model e.g. LV7, LV9, LV12, LV16
-  # This is used to set correct topics and units (default is LV) - will be used in future updates
-  HEATPUMP_MODEL=LV
 
 Leave `MQTT_USER` / `MQTT_PASS` empty if your broker does not require authentication.
 
@@ -195,53 +202,55 @@ saved, valid configuration. Missing or invalid cached settings fail startup
 rather than guessing the pump type or heating system.
 Update both `bridge.py` and `read_static_values_modbustk.py` together.
 
-### 5. Test the bridge manually
+### 5. Check the bridge service
 
 ```bash
-cd dvi-bridge-standalone
-source .venv/bin/activate
-python bridge.py
+sudo systemctl status bridge.service
+sudo journalctl -u bridge.service -f
 ```
 
-You should see something like:
-
-```text
-✅ Connected to MQTT broker
-```
-
-If everything is OK, the bridge will start polling the heatpump and publish JSON payloads on the topic:
+The service should be `active (running)`. A working MQTT installation will log
+the broker connection and publish JSON payloads on:
 
 ```text
 dvi/measurement
 ```
-You may receive an error due to the dviha user not being member of the dialout group giving access to the /dev/ttyACM0 (or whatever oterh ttyAxxx port name it has).
 
-If that happens:
-Step 1: Check which group owns the device
+If the bridge cannot open the serial device, ensure that `dviha` is a member of
+the `dialout` group:
+
 ```bash
-ls -l /dev/ttyACM0 - and you should see something like this: crw-rw---- 1 root dialout 166, 0 ... /dev/ttyACM0
+ls -l /dev/ttyACM0
 ```
-Step 2: Add your user to the dialout group
-```BASH
-sudo usermod -aG dialout dviha
-```
-Step 3: Log out and back in
 
-Test again manually
+Example ownership: `crw-rw---- 1 root dialout ... /dev/ttyACM0`
+
+```bash
+sudo usermod -aG dialout dviha
+sudo systemctl restart bridge.service
+```
 
 Home Assistant will also receive MQTT discovery messages so entities are created automatically.
 ### 6. Running the bridge as standalone with sidecar
 
-Test the sidecar
-```bash
-cd dvi-bridge-standalone
-source .venv/bin/activate
-python webbridge.py
-```
-
 The sidecar package includes `src/sidecar/.env.example` with MQTT, backend,
 and Cloudflare settings. Replace the placeholders and supply credentials in the
 local `.env` file; do not commit credentials.
+
+After installing `sidecar` or `complete`, use the registration setup script:
+
+```bash
+cd /tmp/installation-scripts
+sudo ./setup-registration.sh
+sudo nano /etc/dvi-bridge/.env
+sudo /home/dviha/dvi-bridge/venv/bin/python /home/dviha/dvi-bridge/current/sidecar/registration.py
+```
+
+The sidecar web interface is available at:
+
+```text
+http://<Pi-IP-address>:5000
+```
 
 The standalone sidecar uses a copy of the Home Assistant card under
 `src/sidecar/www/dvi-card`, including its AW (678 x 380) and BW (705 x 380)
@@ -340,53 +349,21 @@ API while running; do not copy just the main database file while WAL is active.
 
 ### 7. Install the systemd service (auto‑start on boot)
 
-Copy the example service files and edit them:
-If you run against HA you should only setup the systemd for running bridge.py
+The `install.sh` script installs and starts the appropriate systemd units for
+the selected mode:
 
-If you run locally with sidecar and web access you should setup a systemd for both bridge.py and webbridge.py
+- `basic`: `bridge.service`
+- `sidecar`: `bridge.service` and `webbridge.service`
+- `complete`: `bridge.service` and `webbridge.service`
 
-```bash
-# Copy and customize the files
-cp systemd/bridge.service.example systemd/bridge.service
-cp systemd/webbridge.service.example systemd/webbridge.service
-
-# Edit both files to replace <user> with your actual username
-nano systemd/bridge.service
-nano systemd/webbridge.service
-
-# Copy to systemd
-sudo cp systemd/bridge.service /etc/systemd/system/
-sudo cp systemd/webbridge.service /etc/systemd/system/
-
-# Enable and start both services
-sudo systemctl daemon-reload
-sudo systemctl enable bridge.service webbridge.service
-sudo systemctl start bridge.service webbridge.service
-
-# Check status
-sudo systemctl status bridge.service webbridge.service
-
-```
-
-If you chose a different username than `dviha` when installing Raspberry Pi OS, remember to update the username in all the paths and examples in this guide.
-
-Reload systemd and enable the service:
-
-```bash
-sudo systemctl daemon-reload
-sudo systemctl enable bridge.service
-sudo systemctl start bridge.service
-```
-
-You can check the status with:
+Check the installed services with:
 
 ```bash
 sudo systemctl status bridge.service
+sudo systemctl status webbridge.service
 ```
 
 When it is **active (running)** and your USB connection + Modbus wiring are correct, the heatpump data should be visible in Home Assistant via MQTT discovery.
-
-When you run the sidecar standalone application webbridge.py you can access the heatpump via a browser on http://<IPof your bridge computer>:5000
 
 
 ---

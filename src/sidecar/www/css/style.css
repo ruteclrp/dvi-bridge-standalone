@@ -21,6 +21,25 @@
     margin: 0;
   }
 
+  .registration-panel {
+    box-sizing: border-box;
+    max-width: 705px;
+    margin: 12px auto;
+    padding: 12px 16px;
+    border: 1px solid currentColor;
+    border-radius: 8px;
+  }
+
+  .registration-panel a, .registration-panel button {
+    display: inline-block;
+    margin: 4px 12px 4px 0;
+    font: inherit;
+  }
+
+  .registration-panel [hidden] {
+    display: none;
+  }
+
   .diagram-label {
     font-family: "Roboto", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
     font-size: 14px;

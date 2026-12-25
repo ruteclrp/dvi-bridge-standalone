@@ -234,17 +234,35 @@ Home Assistant will also receive MQTT discovery messages so entities are created
 ### 6. Running the bridge as standalone with sidecar
 
 The sidecar package includes `src/sidecar/.env.example` with MQTT, backend,
-and Cloudflare settings. Replace the placeholders and supply credentials in the
-local `.env` file; do not commit credentials.
+and Cloudflare settings. Production owner onboarding does not require owners
+to obtain tokens or Cloudflare credentials.
 
-After installing `sidecar` or `complete`, use the registration setup script:
+After installing `sidecar` or `complete`:
 
-```bash
-cd /tmp/installation-scripts
-sudo ./setup-registration.sh
-sudo nano /etc/dvi-bridge/.env
-sudo /home/dviha/dvi-bridge/venv/bin/python /home/dviha/dvi-bridge/current/sidecar/registration.py
-```
+1. Set `REGISTRATION_PORTAL_URL=https://register.yourdomain.example` in the
+   persistent `/home/dviha/dvi-bridge/.env`. This is a public address, not a secret.
+2. Open the local sidecar UI and click **Register pump**.
+3. Open the displayed owner-portal link and sign in using a Cloudflare Access
+   email code. Enter the registration code shown on the bridge.
+4. Confirm the pump identity and enter owner name, installation address and phone.
+   The verified sign-in email becomes the registration email.
+5. Approve linking. The bridge obtains its own credentials, configures remote
+   access and starts its services automatically.
+
+The owner portal is separate from the maker dashboard. Backend authorization
+prevents owner identities from accessing administrative routes or another owner's
+registration. Owner details remain on the backend, not on the bridge.
+Local pump operation continues without registration or backend connectivity.
+The production backend and Cloudflare applications must first be configured as
+described in [Device registration](DEVICE_REGISTRATION.md#production-owner-onboarding).
+Existing manually registered bridges remain registered; replacing or transferring
+a registered bridge requires operator assistance, not another automatic claim.
+
+For older installations, run `sudo ./setup-registration.sh` from the extracted
+installation scripts to install the remote-access service units, then restart
+`webbridge.service` after updating its Python dependencies and sidecar files.
+The command-line `registration.py` flow remains available for legacy deployments
+using manually supplied bootstrap credentials.
 
 The sidecar web interface is available at:
 

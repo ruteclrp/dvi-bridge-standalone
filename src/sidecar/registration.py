@@ -7,6 +7,8 @@ import json
 import os
 import subprocess
 import time
+import tempfile
+import pwd
 from pathlib import Path
 from dotenv import load_dotenv
 
@@ -73,7 +75,22 @@ def update_env_file(updates: dict) -> None:
             updated_lines.append(f"{key}={value}")
 
     env_path.parent.mkdir(parents=True, exist_ok=True)
-    env_path.write_text("\n".join(updated_lines) + "\n")
+    write_private_file(env_path, "\n".join(updated_lines) + "\n")
+
+
+def write_private_file(path: Path, content: str, owner="dviha") -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}-")
+    try:
+        with os.fdopen(fd, "w") as stream:
+            stream.write(content)
+        if os.geteuid() == 0 and owner:
+            account = pwd.getpwnam(owner)
+            os.chown(temporary, account.pw_uid, account.pw_gid)
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
 
 
 def get_pump_id():
@@ -185,8 +202,7 @@ def save_registration_config(registration_data, pump_id):
         "registered_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     }
 
-    with open(DEVICE_REGISTRATION_FILE, "w") as f:
-        json.dump(payload, f, indent=2)
+    write_private_file(DEVICE_REGISTRATION_FILE, json.dumps(payload, indent=2))
 
     print(f"✓ Registration config saved to {DEVICE_REGISTRATION_FILE}")
 
@@ -199,8 +215,7 @@ def save_tunnel_config(tunnel_data) -> None:
         "tunnel_token": tunnel_data.get("tunnel_token"),
         "owner_hostname": tunnel_data.get("owner_hostname"),
     }
-    with open(TUNNEL_CONFIG_FILE, "w") as f:
-        json.dump(payload, f, indent=2)
+    write_private_file(TUNNEL_CONFIG_FILE, json.dumps(payload, indent=2))
     print(f"✓ Owner tunnel config saved to {TUNNEL_CONFIG_FILE}")
 
 
@@ -256,8 +271,53 @@ def apply_registration_response(registration_data) -> None:
         updates["DEVICE_ID"] = registration_data["device_id"]
     if "backend_url" in registration_data:
         updates["MAKER_BACKEND_URL"] = registration_data["backend_url"]
+    if "owner_access_aud" in registration_data:
+        updates["CF_OWNER_ACCESS_AUD"] = registration_data["owner_access_aud"]
+    if "cf_access_team_url" in registration_data:
+        updates["CF_ACCESS_TEAM_URL"] = registration_data["cf_access_team_url"]
 
     update_env_file(updates)
+
+
+def install_paired_registration(data: dict, pump_id: str) -> None:
+    required = (
+        "device_id", "backend_url", "tunnel_id", "tunnel_token", "owner_hostname",
+        "cf_access_client_id", "cf_access_client_secret", "owner_access_aud", "cf_access_team_url",
+    )
+    if any(not isinstance(data.get(key), str) or not data[key] for key in required):
+        raise ValueError("Backend returned incomplete registration credentials")
+    if data["device_id"] != pump_id:
+        raise ValueError("Backend returned credentials for a different pump")
+    apply_registration_response(data)
+    save_tunnel_config(data)
+    write_private_file(CLOUDFLARED_CONFIG_DIR / "token", data["tunnel_token"])
+    # Keep legacy installations unchanged; new registrations use a managed tunnel.
+    drop_in = Path("/etc/systemd/system/dvi-tunnel.service.d/registration.conf")
+    write_private_file(drop_in, (
+        "[Service]\nExecStartPre=\nExecStart=\n"
+        "ExecStart=/usr/local/bin/cloudflared tunnel --metrics 127.0.0.1:20080 "
+        f"run --token-file {CLOUDFLARED_CONFIG_DIR / 'token'}\n"
+    ), owner=None)
+    subprocess.run(["systemctl", "daemon-reload"], check=True, timeout=30)
+    subprocess.run(
+        ["systemctl", "enable", "--now", "dvi-tunnel", "device-channel",
+         "dvi-heartbeat.timer", "dvi-tunnel-watchdog.timer"], check=True, timeout=60,
+    )
+    subprocess.run(["systemctl", "restart", "dvi-tunnel", "device-channel"], check=True, timeout=60)
+    deadline = time.monotonic() + 60
+    ready = False
+    while time.monotonic() < deadline:
+        try:
+            ready = requests.get("http://127.0.0.1:20080/ready", timeout=3).status_code == 200
+        except requests.ConnectionError:
+            ready = False
+        if ready:
+            break
+        time.sleep(2)
+    if not ready:
+        raise RuntimeError("Tunnel did not become ready; check dvi-tunnel service logs")
+    subprocess.run(["systemctl", "is-active", "--quiet", "device-channel"], check=True, timeout=10)
+    save_registration_config(data, pump_id)
 
 
 def configure_cloudflared(tunnel_data) -> str:

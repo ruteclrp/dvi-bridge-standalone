@@ -1,4 +1,3 @@
-```bash
 #!/usr/bin/env bash
 set -e
 
@@ -96,6 +95,14 @@ if [ "$HAS_BRIDGE" = true ]; then
 fi
 
 if [ "$HAS_SIDECAR" = true ]; then
+  for unit in dvi-tunnel.service device-channel.service dvi-tunnels-ready.service \
+      dvi-heartbeat.service dvi-heartbeat.timer dvi-tunnel-watchdog.service dvi-tunnel-watchdog.timer; do
+    sudo cp "$RELEASE_DIR/systemd/$unit" "/etc/systemd/system/$unit"
+  done
+  sudo systemctl daemon-reload
+  if systemctl is-active --quiet device-channel; then
+    sudo systemctl restart device-channel
+  fi
   sudo systemctl restart webbridge.service
   echo "✓ Sidecar service restarted"
 fi
@@ -103,4 +110,3 @@ fi
 echo ""
 echo "== Update complete =="
 echo "Updated from $CURRENT_VERSION to $LATEST"
-```

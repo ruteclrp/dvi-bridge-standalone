@@ -2,6 +2,66 @@
 
 This guide explains how to set up device registration for the DVI Bridge RPi sidecar to connect to the Maker backend via Cloudflare Access while keeping the owner tunnel and hostname.
 
+## Production owner onboarding
+
+The normal production path is **local sidecar -> Register pump -> owner portal ->
+email-code sign-in -> owner details -> approve -> connected**. Owners never receive
+maker dashboard permissions or need to copy credentials.
+
+### Backend prerequisites
+
+Deploy the matching backend changes before shipping this sidecar. In the backend,
+configure `OWNER_PORTAL_URL`, `CF_ACCESS_TEAM_URL`, `OWNER_ACCESS_AUD`,
+`ADMIN_ACCESS_AUD`, `BACKEND_PUBLIC_URL`, `BACKEND_ACCESS_APP_ID` and the existing
+Cloudflare account/zone/API settings. The backend README has the Cloudflare
+application and policy setup. The owner portal must be a separate HTTPS origin.
+Only the exact `/onboarding/device/start`, `/onboarding/device/poll` and
+`/onboarding/device/ack` routes are public; `/owner` and `/owner/api/*` require
+email-code login. Never bypass Access for the administrative backend.
+
+### Owner setup
+
+1. Install the sidecar or complete package. Their installers install the
+   remote-access service units but do not activate them before approval.
+2. Set `REGISTRATION_PORTAL_URL` in `/home/dviha/dvi-bridge/.env` to the backend's
+   owner portal origin. No bootstrap secret is required.
+3. Wait until the bridge has read FABNR from the pump.
+4. Open `http://<Pi-IP>:5000` on the local network and click **Register pump**.
+5. Visit the displayed portal link, sign in with an email code and enter the
+   short pairing code. Confirm the pump and supply name, installation address
+   and phone. The email field comes from the verified login.
+6. Approve linking, then return to the sidecar. Provisioning issues a dedicated
+   tunnel, owner email Access policy and device service token. The bridge stores
+   its credentials and starts the tunnel, device channel and maintenance timers.
+
+The owner portal does not grant remote-support consent; the existing local
+support-open confirmation remains separate. Browser access to the new owner
+tunnel uses its own signed Cloudflare identity; old token-paired owner apps retain
+their legacy behavior on old registrations.
+
+### Persistence, retries and recovery
+
+- Pairing codes expire after 15 minutes. A separate private device code, never
+  exposed by the UI, retrieves the credentials.
+- Pairing state and credentials are atomically saved with mode `0600` in the
+  persistent bridge directory. Network interruptions retry; restarting the
+  sidecar resumes an unexpired session or an interrupted credential installation.
+- Acknowledgement removes the backend's temporary credential response. Repeated
+  successful polls before acknowledgement return the same credentials, not new
+  tunnels. Owner details are never copied onto the bridge.
+- Ambiguous Cloudflare provisioning failures are **not automatically repeated**:
+  the UI reports an error and an operator must inspect resources and recover the
+  reservation. This avoids silently creating duplicate tunnels/tokens.
+- A FABNR is an identifier, not proof of purchase or a hardware attestation.
+  This is a first-claim, owner-confirmed flow. Registered pumps cannot be claimed
+  again automatically; recovery, replacement and ownership transfer require
+  operator intervention.
+- The packaged webbridge service runs with system privileges to install
+  credentials and activate services. A manually configured unprivileged service
+  needs an equivalent privileged installation mechanism; do not grant broad sudo.
+
+The remaining sections describe the legacy manual-bootstrap registration path.
+
 ## Overview
 
 Each RPi sidecar registers with the Maker backend to receive:

@@ -1,4 +1,3 @@
-```bash
 #!/usr/bin/env bash
 set -e
 
@@ -35,7 +34,7 @@ case "$MODE" in
     INSTALL_BRIDGE=true
     INSTALL_SIDECAR=false
     ;;
-  
+
   sidecar)
     echo "== Installing standalone bridge + sidecar (no MQTT) =="
     mkdir -p "$RELEASE_DIR"
@@ -45,7 +44,7 @@ case "$MODE" in
     INSTALL_BRIDGE=true
     INSTALL_SIDECAR=true
     ;;
-  
+
   complete)
     echo "== Installing Complete Runtime (All components) =="
     TARBALL="dvi-complete-runtime-$VERSION.rpi.tar.gz"
@@ -56,7 +55,7 @@ case "$MODE" in
     INSTALL_BRIDGE=true
     INSTALL_SIDECAR=true
     ;;
-  
+
   *)
     echo "Error: Invalid mode '$MODE'. Use: basic, sidecar, or complete"
     exit 1
@@ -83,6 +82,9 @@ MQTT_PASS=
 
 # Optional serial device override; empty keeps STM32 auto-detection.
 SERIAL_PORT=
+
+# Owner registration portal (no shared bootstrap credentials required).
+REGISTRATION_PORTAL_URL=
 
 # Static values (auto-populated by read_static_values_modbustk.py)
 # FABNR=
@@ -176,13 +178,14 @@ if [ "$INSTALL_SIDECAR" = true ]; then
     sudo systemctl start webbridge.service
     echo "✓ Sidecar web interface installed and started"
   fi
-  
-  # Install tunnel service (but don't start until registered)
-  if [ -f "$RELEASE_DIR/systemd/dvi-tunnel.service" ]; then
-    sudo cp "$RELEASE_DIR/systemd/dvi-tunnel.service" "/etc/systemd/system/dvi-tunnel.service"
-    sudo systemctl daemon-reload
-    echo "✓ Tunnel service installed (run registration to activate)"
-  fi
+
+  # Registration activates these services only after owner approval.
+  for unit in dvi-tunnel.service device-channel.service dvi-tunnels-ready.service \
+      dvi-heartbeat.service dvi-heartbeat.timer dvi-tunnel-watchdog.service dvi-tunnel-watchdog.timer; do
+    sudo cp "$RELEASE_DIR/systemd/$unit" "/etc/systemd/system/$unit"
+  done
+  sudo systemctl daemon-reload
+  echo "✓ Remote-access services installed (register in the local UI to activate)"
 fi
 
 echo ""
@@ -197,11 +200,9 @@ if [ "$INSTALL_SIDECAR" = true ]; then
   echo ""
   echo "== Device Registration (for remote access) =="
   echo "To enable remote access via Cloudflare tunnel:"
-  echo "  1. Update credentials: sudo nano /etc/dvi-bridge/.env"
-  echo "  2. Register device: sudo python3 $RELEASE_DIR/sidecar/registration.py"
-  echo "  3. Enable tunnel: sudo systemctl enable dvi-tunnel"
-  echo "  4. Start tunnel: sudo systemctl start dvi-tunnel"
+  echo "  1. Set REGISTRATION_PORTAL_URL in $BASE/.env"
+  echo "  2. Open the local web interface and click Register pump"
+  echo "  3. Sign in with an email code, enter owner details and approve"
   echo ""
   echo "See DEVICE_REGISTRATION.md for detailed instructions"
 fi
-```

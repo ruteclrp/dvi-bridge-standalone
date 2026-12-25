@@ -39,13 +39,13 @@ def build_packages(version: str, output: Path) -> list[Path]:
                     ignore=shutil.ignore_patterns(".DS_Store", "__pycache__"),
                 )
                 for name in (
-                    "webbridge.py", "entity_map.py", "registration.py",
+                    "webbridge.py", "entity_map.py", "registration.py", "pairing.py",
                     "device_channel.py", "heartbeat.py", "tunnel_watchdog.py",
                     "wait_for_tunnels.py", ".env.example",
                 ):
                     shutil.copy2(ROOT / "src/sidecar" / name, target / "sidecar" / name)
                 (target / "sidecar/requirements.txt").write_text(
-                    "flask\npython-dotenv\nrequests\nwebsocket-client\n"
+                    "flask\npython-dotenv\nrequests\nwebsocket-client\nPyJWT[crypto]>=2.8,<3\n"
                 )
                 shutil.copytree(ROOT / "src/systemd", target / "systemd")
             else:

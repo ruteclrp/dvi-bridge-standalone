@@ -2,3 +2,4 @@
 flask
 requests
 websocket-client
+PyJWT[crypto]>=2.8,<3

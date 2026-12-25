@@ -6,13 +6,19 @@ import time
 import tempfile
 import subprocess
 import sys
+import ipaddress
+from functools import lru_cache
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from dotenv import load_dotenv
+from dotenv import load_dotenv, dotenv_values
+import jwt
+import requests
 
 from flask import Flask, jsonify, request
 
 from entity_map import ENTITY_MAP
+from pairing import RegistrationPairing
+from registration import resolve_env_write_path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from history_store import read_history
@@ -212,7 +218,7 @@ if TUNNEL_CONFIG_FILE.exists():
 
 if not registration_info and not tunnel_info:
     print(f"⚠️  Device not registered yet (pump_id: {pump_id})")
-    print("   Run: sudo python3 registration.py")
+    print("   Open the local sidecar UI and choose Register pump.")
 
 # -----------------------------------------------------------------------------
 # Flask app
@@ -220,6 +226,44 @@ if not registration_info and not tunnel_info:
 
 
 app = Flask(__name__, static_folder=WWW_DIR, static_url_path="")
+pairing = RegistrationPairing()
+pairing.resume()
+
+
+def local_registration_request():
+    if (
+        not request.remote_addr
+        or not ipaddress.ip_address(request.remote_addr).is_private
+        or "-owner." in request.host.lower()
+        or any(name.lower().startswith("cf-") for name in request.headers.keys())
+    ):
+        abort(403, description="Registration is only available on the local network")
+    if request.method == "POST" and (
+        request.headers.get("Origin") != request.host_url.rstrip("/")
+        or not request.is_json
+    ):
+        abort(403, description="Registration must be started from the local sidecar UI")
+
+
+@app.get("/api/registration")
+def registration_status():
+    local_registration_request()
+    return jsonify(pairing.status())
+
+
+@app.post("/api/registration/start")
+def registration_start():
+    local_registration_request()
+    try:
+        return jsonify(pairing.start())
+    except (ValueError, OSError, requests.RequestException) as exc:
+        logging.exception("Cannot start registration")
+        return jsonify({"error": str(exc)}), 400
+
+
+@lru_cache(maxsize=4)
+def owner_signing_keys(issuer):
+    return jwt.PyJWKClient(f"{issuer}/cdn-cgi/access/certs", timeout=10)
 
 # -----------------------------------------------------------------------------
 # Authentication Middleware
@@ -308,6 +352,32 @@ def auth_middleware():
     host = request.host.split(":")[0]  # Remove port if present
     if "-owner." in host.lower():
         logging.debug(f"Tunnel access detected for host: {host}, path: {request.path}")
+
+        owner_config = dotenv_values(resolve_env_write_path())
+        audience = owner_config.get("CF_OWNER_ACCESS_AUD")
+        issuer = (owner_config.get("CF_ACCESS_TEAM_URL") or "").rstrip("/")
+        if audience:
+            if not issuer.startswith("https://"):
+                abort(503, description="Owner identity verification is not configured")
+            assertion = request.headers.get("Cf-Access-Jwt-Assertion", "")
+            if not assertion:
+                abort(401, description="Sign in through Cloudflare Access")
+            try:
+                key = owner_signing_keys(issuer).get_signing_key_from_jwt(assertion)
+                claims = jwt.decode(
+                    assertion, key.key, algorithms=["RS256"], audience=audience, issuer=issuer,
+                    options={"require": ["exp", "iat", "sub", "aud", "iss", "email"]},
+                )
+                if not isinstance(claims["email"], str) or "@" not in claims["email"]:
+                    abort(403)
+            except jwt.PyJWKClientConnectionError:
+                logging.exception("Cloudflare owner signing keys are unavailable")
+                abort(503, description="Owner identity verification temporarily unavailable")
+            except jwt.PyJWTError:
+                logging.warning("Invalid owner Cloudflare Access assertion")
+                abort(403)
+            g.owner_authenticated = True
+            return
 
         auth = request.headers.get("Authorization", "")
         token = ""
@@ -430,6 +500,7 @@ def api_tunnel():
                 device_data = json.load(f)
             response["backend_url"] = device_data.get("backend_url")
             response["device_id"] = device_data.get("device_id")
+            response["mode"] = device_data.get("mode", "backend_access")
         except Exception as e:
             logging.error(f"Failed to load registration config: {e}")
             return jsonify({"error": "Failed to load registration configuration"}), 500

@@ -37,6 +37,7 @@ sidecar/
 !src/sidecar/
 /src/sidecar/*
 !/src/sidecar/registration.py
+!/src/sidecar/pairing.py
 !/src/sidecar/device_channel.py
 !/src/sidecar/heartbeat.py
 !/src/sidecar/tunnel_watchdog.py
@@ -49,12 +50,14 @@ sidecar/
 !/src/sidecar/www/js/
 /src/sidecar/www/js/*
 !/src/sidecar/www/js/sidecar-diagram.js
+!/src/sidecar/www/js/registration.js
 !/src/sidecar/www/css/
 /src/sidecar/www/css/*
 !/src/sidecar/www/css/sidecar-diagram.css
 !/src/sidecar/tests/
 /src/sidecar/tests/*
 !/src/sidecar/tests/sidecar-diagram.test.mjs
+!/src/sidecar/tests/test_registration.py
 
 # PyInstaller
 #  Usually these files are written by a python script from a template
